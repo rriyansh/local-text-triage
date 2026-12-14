@@ -1,42 +1,51 @@
-# Deep learning and language models, from scratch
+# Local Text Triage
 
-Four terminal experiments link scalar calculus to small neural networks, attention, and text generation. Python 3.10+ and NumPy are the only requirements. No models or datasets are downloaded.
+Batch-route short support tickets and issue reports without sending them to a hosted API. Train on your own labels, classify a new batch, and send uncertain cases to a separate JSONL review queue. Python 3.10+ and NumPy are the only requirements.
 
-## Run
+## Try it
 
 ```sh
 python -m pip install -r requirements.txt
-python demo.py
+python triage.py train examples/labeled.jsonl --model triage-model.json
+python triage.py predict examples/inbox.jsonl --model triage-model.json --output routed.jsonl --review needs-review.jsonl
 python -m unittest discover
 ```
 
-The demo shows a forward and backward trace, a network learning XOR, a table of causal attention weights, and one character at a time sampled from a tiny corpus. An interactive terminal rewrites the training line; redirected output uses newlines. Pass `--delay 0` for a quick test or `--epochs 120` to watch longer.
+The examples use synthetic bug, billing, and access tickets. The CLI refuses to overwrite an existing model or output file. Use new filenames or remove outputs after reviewing them.
 
-## From operations to gradients
+## Bring your own queue
 
-Each scalar operation creates a node with a forward value and an edge to each operand. An edge stores the local derivative evaluated in the forward pass. For example, for z = xy, the derivatives at the two incoming edges are y and x. Start the result's gradient at one and walk the graph in reverse topological order. For each edge from z to x, add `z.grad * dz/dx` to `x.grad`. Adding matters: a reused value affects the result along more than one path. At zero, ReLU uses the chosen subgradient zero. The tests compare analytical gradients with central finite differences.
+Use UTF-8 CSV with a header or JSONL with one object per line. Training needs `text` and `label`; prediction needs only `text`. Supply a unique string `id` per row to join decisions back to your tracker. If omitted, the ID is the input line number. Here is one labeled JSONL row:
 
-## From neurons to a trainable network
+```json
+{"id":"ISSUE-42","text":"Invoice card payment duplicated","label":"billing"}
+```
 
-A neuron computes a weighted sum plus a bias. Hidden layers apply tanh; the final layer is linear. Mean squared error is the average of `(prediction - target)²`; SGD subtracts the learning rate multiplied by each computed gradient. The XOR example uses a whole-batch gradient on four examples to make the loss and accuracy easy to inspect.
+1. Train with at least two examples per label so the stratified split can put each class in both sets. More real, diverse examples are needed for a useful router. The fixed seed and stable input ordering make reruns reproducible on the same environment.
+2. Inspect held-out accuracy and macro F1 across all predictions, then compare `routing_coverage` (fraction auto-routed) and `routed_accuracy` (accuracy among routed rows; null when none are routed). Keep a separate test set if you tune against validation results.
+3. Run `predict` on the new batch. Every row gets a status and a reason when held for review. A prediction below the confidence threshold retains its best suggestion, but its assigned label is null. An input with no known tokens gets neither a suggestion nor confidence.
+4. Open the review JSONL, assign a label yourself, and convert reviewed examples to new training rows. The CLI neither changes your issue tracker nor retrains automatically.
 
-## From token vectors to attention
+The default threshold is 0.70, stored in the checkpoint and overridable at prediction time. Changing it adjusts the fraction of rows routed automatically, not the quality of the model. `token_coverage` is the fraction of input tokens seen in the training vocabulary. Review JSONL includes the original text, while route decisions omit it. Store both the review file and the checkpoint securely: the checkpoint includes vocabulary extracted from your data.
 
-For a token matrix X, form Q = XWq, K = XWk, and V = XWv. The unnormalized score for token i attending to j is the dot product of qᵢ and kⱼ divided by √dₖ. A causal mask assigns future positions negative infinity. Row-wise softmax turns scores into weights: `exp(sᵢ - max(s)) / sum(exp(s - max(s)))`. Subtracting the row maximum limits overflow without changing the result. Each row of the output is the weighted average of value rows. The demo uses identity projections, and attention is a standalone NumPy forward pass.
+## What runs locally
 
-## From character pairs to generated text
+The classifier uses normalized token counts, a tanh hidden layer, and softmax trained with full-batch Adam updates. The vocabulary is fitted on the training rows only. Exact normalized duplicates are rejected before splitting. Checkpoints contain JSON arrays rather than serialized Python objects; the CLI validates dimensions and finite weights when loading.
 
-The tokenizer sorts observed Unicode characters into reproducible IDs and reserves zero for padding. The predictor counts adjacent character transitions, adds a small positive pseudocount, then samples from `softmax(log(counts) / T)`. Lower temperatures favor common transitions; higher ones flatten the distribution. Pad IDs are never sampled. A fixed seed makes the demo reproducible. This is a **bigram baseline**, not a trained Transformer: it shows the minimum tokenization and generation loop without hiding it behind a larger model.
+[fastText's supervised tutorial](https://fasttext.cc/docs/en/supervised-tutorial.html) already demonstrates offline training, held-out evaluation, and probability thresholds. [spaCy's TextCategorizer](https://spacy.io/api/textcategorizer) already returns category scores and supports exclusive or multi-label classification. This project's focus is the small-team handoff: batch predictions plus a review file with original text, explicit abstention reasons, and metrics that show how much work was actually auto-routed. It is not a new classification algorithm.
 
-## Reading map
+## Limits
 
-- `dl/autograd.py`: graph traversal and differentiation
-- `dl/nn.py`: neurons, layers, and MLPs
-- `dl/attention.py`: projections, scaling, masking, normalization
-- `dl/tokenizer.py` and `dl/generate.py`: vocabulary and streaming sampler
+Scores are uncalibrated, not guarantees. Bag-of-token features do not understand word order, negation, or meaning. Inputs containing some familiar words can still be misrouted. The bundled fixtures verify mechanics, not real-world performance. The dense NumPy implementation is intended for small inputs, not production-scale queues.
 
-Design reading: [micrograd](https://github.com/karpathy/micrograd), [Neural Networks: Zero to Hero](https://github.com/karpathy/nn-zero-to-hero), [minGPT](https://github.com/karpathy/minGPT), and [nanoGPT](https://github.com/karpathy/nanoGPT). The implementations here are original and use no code from those projects.
+## Previous name and learning modules
 
-## Reviewing the initial PRs
+The repo was formerly `dl-llm-from-scratch-live`. If your local Git remote still uses that name, update it with:
 
-The three changes target `main` independently to keep each diff focused. Merge core first, then the demo, then tests and documentation. The demo and tests require the core modules to be present.
+```sh
+git remote set-url origin https://github.com/rriyansh/local-text-triage.git
+```
+
+The original scalar autograd, attention, and character sampling demo remains available with `python demo.py`. See [the learning guide](docs/learning.md) for its math and exercise map.
+
+License: MIT.
