@@ -1,0 +1,79 @@
+"""Integration tests for the public CLI and safety checks for incoming data."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "examples"
+
+
+class TriageTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "triage.py"), *map(str, args)],
+                              capture_output=True, text=True, check=False)
+
+    def train(self):
+        model = self.path / "model.json"
+        run = self.cli("train", DATA / "labeled.jsonl", "--model", model)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return model, json.loads(run.stdout)
+
+    def test_train_deterministically_and_report_holdout(self):
+        model, summary = self.train()
+        self.assertEqual(summary["train_rows"] + summary["validation_rows"], 18)
+        self.assertGreater(summary["validation_rows"], 0)
+        self.assertGreater(summary["accuracy"], 0.5)
+        second = self.path / "second.json"
+        run = self.cli("train", DATA / "labeled.jsonl", "--model", second)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(model.read_bytes(), second.read_bytes())
+
+    def test_predict_csv_and_queue_unknown_text(self):
+        model, _ = self.train()
+        inbox = self.path / "queue.csv"
+        inbox.write_text("id,text\nA,invoice card payment\nB,quetzal glockenspiel\n", encoding="utf-8")
+        review = self.path / "review.jsonl"
+        run = self.cli("predict", inbox, "--model", model, "--review", review)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        routes = [json.loads(line) for line in run.stdout.splitlines()]
+        self.assertEqual(routes[0]["label"], "billing")
+        self.assertEqual(routes[1]["status"], "review")
+        self.assertIsNone(routes[1]["confidence"])
+        cases = [json.loads(line) for line in review.read_text().splitlines()]
+        self.assertEqual([item["review_reason"] for item in cases], ["no_known_tokens"])
+        self.assertEqual(cases[0]["text"], "quetzal glockenspiel")
+
+    def test_override_threshold_and_never_overwrite_checkpoint(self):
+        model, _ = self.train()
+        before = model.read_bytes()
+        again = self.cli("train", DATA / "labeled.jsonl", "--model", model)
+        self.assertEqual(again.returncode, 2)
+        self.assertEqual(before, model.read_bytes())
+        run = self.cli("predict", DATA / "inbox.jsonl", "--model", model, "--threshold", "1")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        routes = [json.loads(line) for line in run.stdout.splitlines()]
+        self.assertEqual({row["status"] for row in routes}, {"review"})
+        self.assertIn("below_confidence_threshold", {row["review_reason"] for row in routes})
+
+    def test_duplicate_text_prevents_train_validation_leak(self):
+        dataset = self.path / "duplicate.jsonl"
+        dataset.write_text('{"text":"Hi!","label":"a"}\n{"text":"Hi","label":"b"}\n', encoding="utf-8")
+        run = self.cli("train", dataset, "--model", self.path / "model.json")
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("duplicate normalized training text", run.stderr)
+
+    def test_rejects_checkpoint_with_wrong_dimensions(self):
+        model = self.path / "invalid.json"
+        model.write_text('{"version":1,"labels":["a","b"],"vocabulary":["a"],"weights":[[[]],[],[],[]],"threshold":0.5}')
+        run = self.cli("predict", DATA / "inbox.jsonl", "--model", model)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("invalid checkpoint weight shapes", run.stderr)
