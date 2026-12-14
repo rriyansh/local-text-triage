@@ -13,7 +13,7 @@ python triage.py predict examples/inbox.jsonl --model /tmp/triage-model.json --t
 python -m unittest discover -s tests
 ~~~
 
-Training takes newline-delimited JSON records with `text` and `label`; prediction takes records with a unique string `id` and nonempty `text`. Training writes a JSON checkpoint and prints held-out metrics. The examples are synthetic, so use your own representative labeled set before choosing a threshold.
+Training takes newline-delimited JSON records with `text` and `label`; prediction takes nonempty `text` and an optional unique string `id` (missing IDs default to the source line number). Both commands also accept CSV with matching column names. Training writes a JSON checkpoint and prints held-out metrics. The examples are synthetic, so use your own representative labeled set before choosing a threshold.
 
 ## Review before acting
 
