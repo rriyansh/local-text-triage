@@ -147,6 +147,22 @@ class TriageTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertFalse((self.path / "new-model.json").exists())
 
+    def test_spreadsheet_csv_with_bom_works_for_train_and_predict(self):
+        data = self.path / "spreadsheet.csv"
+        data.write_text("text,label\nbill invoice,billing\nbill due,billing\n"
+                        "login denied,access\nlogin password,access\n", encoding="utf-8-sig")
+        model = self.path / "spreadsheet-model.json"
+        run = self.cli("train", data, "--model", model)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["validation_rows"], 2)
+
+        inbox = self.path / "inbox.CSV"
+        inbox.write_text("text,id\nbill invoice,T-1\n", encoding="utf-8-sig")
+        run = self.cli("predict", inbox, "--model", model, "--threshold", "0")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        decision = json.loads(run.stdout)
+        self.assertEqual((decision["id"], decision["status"]), ("T-1", "routed"))
+
     def test_train_csv_requires_label_header(self):
         source = self.path / "labeled.csv"
         source.write_text("id,text\nA,example\n", encoding="utf-8")
