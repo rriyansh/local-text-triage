@@ -15,6 +15,19 @@ MAX_VOCAB = 10_000
 MAX_HIDDEN = 128
 
 
+class DuplicateJSONKey(ValueError):
+    """A JSON object has repeated keys and cannot be read unambiguously."""
+
+
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise DuplicateJSONKey(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
 def read_rows(path, *, labeled=False):
     if path.stat().st_size > 16 * 1024 * 1024:
         raise ValueError("dataset exceeds 16 MiB")
@@ -42,7 +55,9 @@ def read_rows(path, *, labeled=False):
                 for n, line in enumerate(handle, 1):
                     if line.strip():
                         try:
-                            yield n, json.loads(line)
+                            yield n, json.loads(line, object_pairs_hook=unique_json_object)
+                        except DuplicateJSONKey as exc:
+                            raise ValueError(f"row {n}: {exc}") from exc
                         except ValueError as exc:
                             raise ValueError(f"row {n}: invalid JSON") from exc
             raw = parse_lines()

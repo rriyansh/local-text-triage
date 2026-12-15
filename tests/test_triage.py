@@ -127,6 +127,26 @@ class TriageTests(unittest.TestCase):
                 self.assertNotIn("Traceback", run.stderr)
                 self.assertEqual(run.stdout, "")
 
+    def test_jsonl_rejects_duplicate_keys_before_training_or_routing(self):
+        model, _ = self.train()
+        source = self.path / "duplicate.jsonl"
+        output = self.path / "predictions.jsonl"
+        for command, args, record, field in [
+            ("train", ("--model", self.path / "new-model.json"),
+             '{"text":"have invoice question","label":"billing","label":"access"}', "label"),
+            ("predict", ("--model", model, "--output", output),
+             '{"text":"first","text":"replacement"}', "text"),
+        ]:
+            with self.subTest(command=command):
+                source.write_text("\n" + record + "\n", encoding="utf-8")
+                run = self.cli(command, source, *args)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn(f"row 2: duplicate JSON key {field!r}", run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+                self.assertEqual(run.stdout, "")
+        self.assertFalse(output.exists())
+        self.assertFalse((self.path / "new-model.json").exists())
+
     def test_train_csv_requires_label_header(self):
         source = self.path / "labeled.csv"
         source.write_text("id,text\nA,example\n", encoding="utf-8")
