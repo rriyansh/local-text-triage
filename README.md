@@ -8,10 +8,17 @@ From the repository root, in a Python environment with NumPy:
 
 ~~~sh
 python -m pip install -r requirements.txt
-python triage.py train examples/labeled.jsonl --model /tmp/triage-model.json
-python triage.py predict examples/inbox.jsonl --model /tmp/triage-model.json --threshold .80 --output /tmp/routing.jsonl --review /tmp/review.jsonl
+run_dir="$(mktemp -d)"
+python triage.py train examples/labeled.jsonl --model "$run_dir/model.json"
+python triage.py predict examples/inbox.jsonl --model "$run_dir/model.json" \
+  --threshold .80 --output "$run_dir/routing.jsonl" --review "$run_dir/review.jsonl"
+printf 'Sample files: %s\n' "$run_dir"
 python -m unittest discover -s tests
 ~~~
+
+Use a new output directory for each run. The CLI refuses to overwrite existing
+checkpoints and reports; the shell example uses a fresh temporary directory so
+it is safe to repeat. Remove that directory when you no longer need its files.
 
 Training takes newline-delimited JSON records with `text` and `label`; prediction takes nonempty `text` and an optional unique string `id` (missing IDs default to the source line number). Both commands also accept UTF-8 CSV with matching column names, including spreadsheet exports with a UTF-8 byte-order mark. Duplicate JSON object keys and duplicate CSV headers are rejected rather than silently replacing earlier fields. Training writes a JSON checkpoint and prints held-out metrics. The examples are synthetic, so use your own representative labeled set before choosing a threshold.
 
