@@ -7,7 +7,7 @@ Route short issue and support-ticket messages to labels with a small, offline Nu
 From the repository root, in a Python environment with NumPy:
 
 ~~~sh
-python -m pip install numpy
+python -m pip install -r requirements.txt
 python triage.py train examples/labeled.jsonl --model /tmp/triage-model.json
 python triage.py predict examples/inbox.jsonl --model /tmp/triage-model.json --threshold .80 --output /tmp/routing.jsonl --review /tmp/review.jsonl
 python -m unittest discover -s tests
@@ -23,3 +23,9 @@ Training takes newline-delimited JSON records with `text` and `label`; predictio
 - The review file includes the original message text. Keep it local or in approved storage, especially if you're routing real support tickets.
 
 The CLI routes local files only. It does not connect to a ticketing system, write back to a repository, or guarantee calibrated probabilities.
+
+## Optional deep-learning walkthrough
+
+Run `python demo.py --delay 0` to see scalar gradients, XOR training, causal attention, and character sampling on tiny examples. This is separate from the ticket router. The [learning guide](docs/learning.md) covers the math and maps examples to their source files.
+
+MIT licensed.
