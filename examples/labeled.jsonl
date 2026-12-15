@@ -1,0 +1,18 @@
+{"id":"bug-1","label":"bug","text":"Application crash after login in browser"}
+{"id":"bug-2","label":"bug","text":"Login error crashes application after update"}
+{"id":"bug-3","label":"bug","text":"Application freezes and crashes when using login"}
+{"id":"bug-4","label":"bug","text":"Browser error causes application crash"}
+{"id":"bug-5","label":"bug","text":"Login crashes after browser update"}
+{"id":"bug-6","label":"bug","text":"Application crash shows login error"}
+{"id":"billing-1","label":"billing","text":"Invoice payment charged twice on card"}
+{"id":"billing-2","label":"billing","text":"Card payment failed and invoice shows unpaid"}
+{"id":"billing-3","label":"billing","text":"Billing invoice has incorrect payment amount"}
+{"id":"billing-4","label":"billing","text":"Refund duplicate card payment on invoice"}
+{"id":"billing-5","label":"billing","text":"Card charged twice and billing invoice missing"}
+{"id":"billing-6","label":"billing","text":"Invoice shows payment error on billing card"}
+{"id":"access-1","label":"access","text":"Cannot access account after password reset"}
+{"id":"access-2","label":"access","text":"Reset password and restore account access"}
+{"id":"access-3","label":"access","text":"Lost access to account password recovery"}
+{"id":"access-4","label":"access","text":"Account access denied after password change"}
+{"id":"access-5","label":"access","text":"Password recovery needed to access account"}
+{"id":"access-6","label":"access","text":"Restore account access and reset password"}

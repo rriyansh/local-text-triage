@@ -1,0 +1,48 @@
+name: Offline text routing
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install pinned test dependency
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: numpy==2.3.5
+      - name: Run regression tests
+        run: python -m unittest discover -s tests
+      - name: Run offline example
+        shell: bash
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          python triage.py train examples/labeled.jsonl --model "$scratch/model.json" > "$scratch/train.json"
+          python triage.py predict examples/inbox.jsonl --model "$scratch/model.json" \
+            --output "$scratch/routed.jsonl" --review "$scratch/review.jsonl"
+          python - "$scratch" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          
+          root = Path(sys.argv[1])
+          training = json.loads((root / "train.json").read_text())
+          routes = [json.loads(line) for line in (root / "routed.jsonl").read_text().splitlines()]
+          review = [json.loads(line) for line in (root / "review.jsonl").read_text().splitlines()]
+          assert training["train_rows"] == 12 and training["validation_rows"] == 6
+          assert len(routes) == 5 and len(review) == 1
+          assert review[0]["review_reason"] == "no_known_tokens"
+          assert [row["id"] for row in routes if row["status"] == "review"] == [review[0]["id"]]
+          PY

@@ -1,0 +1,290 @@
+"""Train and run an offline issue-routing model using only NumPy and the stdlib."""
+import argparse
+from collections import Counter
+import csv
+import json
+import math
+from pathlib import Path
+import re
+import sys
+
+import numpy as np
+
+TOKEN = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*", re.UNICODE)
+MAX_VOCAB = 10_000
+MAX_HIDDEN = 128
+
+
+def read_rows(path, *, labeled=False):
+    if path.stat().st_size > 16 * 1024 * 1024:
+        raise ValueError("dataset exceeds 16 MiB")
+    with path.open(encoding="utf-8", newline="") as handle:
+        if path.suffix.lower() == ".csv":
+            reader = csv.reader(handle, strict=True)
+            fields = next(reader, [])
+            if not fields or any(not name.strip() for name in fields) or len(set(fields)) != len(fields):
+                raise ValueError("CSV headers must be nonempty and unique")
+            required = {"text", "label"} if labeled else {"text"}
+            if missing := required.difference(fields):
+                raise ValueError("CSV missing required columns: " + ", ".join(sorted(missing)))
+
+            def parse_records():
+                for record in reader:
+                    if not record:
+                        continue
+                    if len(record) != len(fields):
+                        raise ValueError(f"row {reader.line_num}: expected {len(fields)} CSV fields, got {len(record)}")
+                    yield reader.line_num, dict(zip(fields, record))
+
+            raw = parse_records()
+        elif path.suffix.lower() == ".jsonl":
+            def parse_lines():
+                for n, line in enumerate(handle, 1):
+                    if line.strip():
+                        try:
+                            yield n, json.loads(line)
+                        except ValueError as exc:
+                            raise ValueError(f"row {n}: invalid JSON") from exc
+            raw = parse_lines()
+        else:
+            raise ValueError("input suffix must be .jsonl or .csv")
+
+        rows, ids = [], set()
+        for n, row in raw:
+            if not isinstance(row, dict):
+                raise ValueError(f"row {n}: expected an object")
+            if not isinstance(row.get("text"), str) or not row["text"].strip():
+                raise ValueError(f"row {n}: text must be nonempty")
+            row_id = row.get("id") or str(n)
+            label = row.get("label")
+            if not isinstance(row_id, str) or not row_id.strip() or row_id in ids:
+                raise ValueError(f"row {n}: id must be a unique nonempty string")
+            if labeled and (not isinstance(label, str) or not label.strip()):
+                raise ValueError(f"row {n}: label must be nonempty")
+            ids.add(row_id)
+            rows.append({"id": row_id, "text": row["text"], "label": label.strip() if labeled else None})
+    if not rows:
+        raise ValueError("dataset is empty")
+    return rows
+
+
+def tokens(text):
+    return TOKEN.findall(text.casefold())
+
+
+def vectorize(rows, vocabulary):
+    index = {token: i for i, token in enumerate(vocabulary)}
+    if len(rows) * len(vocabulary) > 10_000_000:
+        raise ValueError("dense token matrix is too large; split prediction into smaller batches")
+    matrix = np.zeros((len(rows), len(vocabulary)))
+    coverage = np.zeros(len(rows))
+    for i, row in enumerate(rows):
+        counts = Counter(tokens(row["text"]))
+        known = sum(count for word, count in counts.items() if word in index)
+        coverage[i] = known / max(sum(counts.values()), 1)
+        for word, count in counts.items():
+            if word in index:
+                matrix[i, index[word]] = count / known
+    return matrix, coverage
+
+
+def split(rows, fraction, rng):
+    train, validation = [], []
+    labels = sorted({r["label"] for r in rows})
+    if not 2 <= len(labels) <= 1000:
+        raise ValueError("training requires 2 to 1000 labels")
+    seen = set()
+    for row in rows:
+        key = tuple(tokens(row["text"]))
+        if key in seen:
+            raise ValueError("duplicate normalized training text; remove duplicates before splitting")
+        seen.add(key)
+    for label in labels:
+        bucket = [r for r in rows if r["label"] == label]
+        if len(bucket) < 2:
+            raise ValueError(f"label {label!r} needs at least two examples")
+        order = rng.permutation(len(bucket))
+        n = max(1, min(len(bucket) - 1, round(len(bucket) * fraction)))
+        validation.extend(bucket[i] for i in order[:n])
+        train.extend(bucket[i] for i in order[n:])
+    return train, validation, labels
+
+
+def softmax(values):
+    exp = np.exp(values - values.max(axis=1, keepdims=True))
+    return exp / exp.sum(axis=1, keepdims=True)
+
+
+def probability(x, weights):
+    w1, b1, w2, b2 = weights
+    return softmax(np.tanh(x @ w1 + b1) @ w2 + b2)
+
+
+def decisions(rows, coverage, probs, labels, threshold, min_token_coverage=0):
+    result = []
+    for row, fraction, scores in zip(rows, coverage, probs):
+        best = int(scores.argmax())
+        confidence = float(scores[best])
+        reason = None
+        if fraction == 0:
+            reason = "no_known_tokens"
+        elif fraction < min_token_coverage:
+            reason = "below_token_coverage_threshold"
+        elif confidence < threshold:
+            reason = "below_confidence_threshold"
+        result.append({"id": row["id"], "status": "review" if reason else "routed",
+                       "label": None if reason else labels[best],
+                       "suggestion": None if fraction == 0 else labels[best],
+                       "confidence": None if fraction == 0 else round(confidence, 6),
+                       "token_coverage": round(float(fraction), 6), "review_reason": reason})
+    return result
+
+
+def metrics(validation, probs, results, labels):
+    truth = [r["label"] for r in validation]
+    guesses = [labels[i] for i in probs.argmax(axis=1)]
+    routed = [(row["label"], expected) for row, expected in zip(results, truth)
+              if row["status"] == "routed"]
+    f1s = []
+    for label in labels:
+        tp = sum(a == b == label for a, b in zip(guesses, truth))
+        predicted, actual = guesses.count(label), truth.count(label)
+        f1s.append(2 * tp / (predicted + actual))
+    return {"validation_rows": len(truth), "accuracy": sum(a == b for a, b in zip(guesses, truth)) / len(truth),
+            "macro_f1": float(np.mean(f1s)), "routing_coverage": len(routed) / len(truth),
+            "routed_accuracy": (sum(a == b for a, b in routed) / len(routed)) if routed else None}
+
+
+def fit(rows, *, seed, fraction, epochs, hidden, threshold):
+    rng = np.random.default_rng(seed)
+    train, validation, labels = split(rows, fraction, rng)
+    counts = Counter(t for r in train for t in tokens(r["text"]))
+    vocab = sorted(counts, key=lambda t: (-counts[t], t))[:MAX_VOCAB]
+    if not vocab:
+        raise ValueError("training text has no usable tokens")
+    x, _ = vectorize(train, vocab)
+    xv, cv = vectorize(validation, vocab)
+    y = np.eye(len(labels))[[labels.index(r["label"]) for r in train]]
+    w1 = rng.normal(0, 1 / math.sqrt(len(vocab)), (len(vocab), hidden))
+    b1 = np.zeros(hidden)
+    w2 = rng.normal(0, 1 / math.sqrt(hidden), (hidden, len(labels)))
+    b2 = np.zeros(len(labels))
+    states = [(np.zeros_like(p), np.zeros_like(p)) for p in (w1, b1, w2, b2)]
+    for epoch in range(1, epochs + 1):
+        h = np.tanh(x @ w1 + b1)
+        d2 = (softmax(h @ w2 + b2) - y) / len(x)
+        d1 = (d2 @ w2.T) * (1 - h * h)
+        for p, g, (m, v) in zip((w1, b1, w2, b2), (x.T @ d1, d1.sum(0), h.T @ d2, d2.sum(0)), states):
+            m *= .9
+            m += .1 * g
+            v *= .999
+            v += .001 * g * g
+            p -= .02 * (m / (1 - .9**epoch)) / (np.sqrt(v / (1 - .999**epoch)) + 1e-8)
+    weights = (w1, b1, w2, b2)
+    pv = probability(xv, weights)
+    result = metrics(validation, pv, decisions(validation, cv, pv, labels, threshold), labels)
+    return {"version": 1, "labels": labels, "vocabulary": vocab, "threshold": threshold,
+            "weights": [p.tolist() for p in weights]}, {"train_rows": len(train), **result}
+
+
+def load_model(path):
+    if path.stat().st_size > 32 * 1024 * 1024:
+        raise ValueError("checkpoint exceeds 32 MiB")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or raw.get("version") != 1:
+        raise ValueError("unsupported checkpoint version")
+    labels, vocab = raw["labels"], raw["vocabulary"]
+    for values, minimum, cap in ((labels, 2, 1000), (vocab, 1, MAX_VOCAB)):
+        if (not isinstance(values, list) or not minimum <= len(values) <= cap or
+                any(not isinstance(v, str) or not v for v in values) or len(set(values)) != len(values)):
+            raise ValueError("invalid checkpoint labels or vocabulary")
+    weights = tuple(np.asarray(x, dtype=float) for x in raw["weights"])
+    if len(weights) != 4 or weights[0].ndim != 2:
+        raise ValueError("invalid checkpoint weight shapes")
+    h = weights[0].shape[1]
+    if not 1 <= h <= MAX_HIDDEN or [m.shape for m in weights] != [(len(vocab), h), (h,), (h, len(labels)), (len(labels),)]:
+        raise ValueError("invalid checkpoint weight shapes")
+    if any(not np.isfinite(w).all() for w in weights):
+        raise ValueError("checkpoint weights must be finite")
+    return labels, vocab, weights, ratio(raw["threshold"])
+
+
+def ratio(value):
+    number = float(value)
+    if not math.isfinite(number) or not 0 <= number <= 1:
+        raise ValueError("ratio must be between zero and one")
+    return number
+
+
+def write_text(path, data):
+    with path.open("x", encoding="utf-8") as handle:
+        handle.write(data)
+
+
+def stream_json(rows):
+    return "".join(json.dumps(row, ensure_ascii=False, allow_nan=False, sort_keys=True) + "\n" for row in rows)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    train = commands.add_parser("train", help="train and evaluate on a held-out split")
+    train.add_argument("data", type=Path)
+    train.add_argument("--model", type=Path, required=True)
+    train.add_argument("--seed", type=int, default=17)
+    train.add_argument("--validation-fraction", type=float, default=.25)
+    train.add_argument("--epochs", type=int, default=140)
+    train.add_argument("--hidden", type=int, default=24)
+    train.add_argument("--threshold", type=float, default=.70)
+    predict = commands.add_parser("predict", help="classify a batch and write cases for human review")
+    predict.add_argument("data", type=Path)
+    predict.add_argument("--model", type=Path, required=True)
+    predict.add_argument("--output", type=Path)
+    predict.add_argument("--review", type=Path, help="JSONL review queue containing source text")
+    predict.add_argument("--threshold", type=float)
+    predict.add_argument("--min-token-coverage", type=float, default=0.0,
+                         help="review if the fraction of known tokens is below this minimum (0 to disable)")
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "train":
+            if not 0 < ratio(args.validation_fraction) < 1:
+                raise ValueError("validation fraction must be strictly between zero and one")
+            if not 1 <= args.hidden <= MAX_HIDDEN or not 1 <= args.epochs <= 2000 or args.seed < 0:
+                raise ValueError("hidden must be 1–128, epochs 1–2000, and seed nonnegative")
+            model, result = fit(read_rows(args.data, labeled=True), seed=args.seed,
+                                fraction=args.validation_fraction, epochs=args.epochs,
+                                hidden=args.hidden, threshold=ratio(args.threshold))
+            checkpoint = json.dumps(model, allow_nan=False, sort_keys=True) + "\n"
+            if len(checkpoint.encode("utf-8")) > 32 * 1024 * 1024:
+                raise ValueError("checkpoint exceeds 32 MiB; reduce hidden width")
+            write_text(args.model, checkpoint)
+            print(json.dumps(result, sort_keys=True))
+        else:
+            if args.output and args.review and args.output.resolve() == args.review.resolve():
+                raise ValueError("output and review paths must differ")
+            for destination in (args.output, args.review):
+                if destination and destination.exists():
+                    raise FileExistsError(f"refusing to overwrite {destination}")
+            rows = read_rows(args.data)
+            labels, vocab, weights, default = load_model(args.model)
+            x, coverage = vectorize(rows, vocab)
+            result = decisions(rows, coverage, probability(x, weights), labels,
+                               default if args.threshold is None else ratio(args.threshold),
+                               min_token_coverage=ratio(args.min_token_coverage))
+            if args.output:
+                write_text(args.output, stream_json(result))
+            else:
+                sys.stdout.write(stream_json(result))
+            if args.review:
+                write_text(args.review, stream_json({**decision, "text": row["text"]}
+                           for row, decision in zip(rows, result) if decision["status"] == "review"))
+            print(json.dumps({"total": len(result), "review": sum(r["status"] == "review" for r in result)}),
+                  file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, csv.Error) as error:
+        parser.exit(2, f"triage: {error}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

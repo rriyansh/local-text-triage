@@ -37,6 +37,3 @@ The tokenizer sorts observed Unicode characters into reproducible IDs and reserv
 
 Design reading: [micrograd](https://github.com/karpathy/micrograd), [Neural Networks: Zero to Hero](https://github.com/karpathy/nn-zero-to-hero), [minGPT](https://github.com/karpathy/minGPT), and [nanoGPT](https://github.com/karpathy/nanoGPT). The implementations here are original and use no code from those projects.
 
-## Reviewing the initial PRs
-
-The three changes target `main` independently to keep each diff focused. Merge core first, then the demo, then tests and documentation. The demo and tests require the core modules to be present.
