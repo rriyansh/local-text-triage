@@ -20,8 +20,23 @@ def read_rows(path, *, labeled=False):
         raise ValueError("dataset exceeds 16 MiB")
     with path.open(encoding="utf-8", newline="") as handle:
         if path.suffix.lower() == ".csv":
-            reader = csv.DictReader(handle)
-            raw = enumerate(reader, 2)
+            reader = csv.reader(handle, strict=True)
+            fields = next(reader, [])
+            if not fields or any(not name.strip() for name in fields) or len(set(fields)) != len(fields):
+                raise ValueError("CSV headers must be nonempty and unique")
+            required = {"text", "label"} if labeled else {"text"}
+            if missing := required.difference(fields):
+                raise ValueError("CSV missing required columns: " + ", ".join(sorted(missing)))
+
+            def parse_records():
+                for record in reader:
+                    if not record:
+                        continue
+                    if len(record) != len(fields):
+                        raise ValueError(f"row {reader.line_num}: expected {len(fields)} CSV fields, got {len(record)}")
+                    yield reader.line_num, dict(zip(fields, record))
+
+            raw = parse_records()
         elif path.suffix.lower() == ".jsonl":
             def parse_lines():
                 for n, line in enumerate(handle, 1):
@@ -258,7 +273,7 @@ def main(argv=None):
                            for row, decision in zip(rows, result) if decision["status"] == "review"))
             print(json.dumps({"total": len(result), "review": sum(r["status"] == "review" for r in result)}),
                   file=sys.stderr)
-    except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, csv.Error) as error:
         parser.exit(2, f"triage: {error}\n")
     return 0
 

@@ -77,3 +77,28 @@ class TriageTests(unittest.TestCase):
         run = self.cli("predict", DATA / "inbox.jsonl", "--model", model)
         self.assertEqual(run.returncode, 2)
         self.assertIn("invalid checkpoint weight shapes", run.stderr)
+
+    def test_predict_rejects_ambiguous_or_malformed_csv(self):
+        model, _ = self.train()
+        inbox = self.path / "queue.csv"
+        for data, error in [
+            ("id,text,text\nA,old text,new text\n", "nonempty and unique"),
+            ("id,text\nA,new text,extra\n", "expected 2 CSV fields, got 3"),
+            ("id,text\nA\n", "expected 2 CSV fields, got 1"),
+            ("id,message\nA,unknown\n", "missing required columns: text"),
+            ('id,text\nA,"unfinished\n', "unexpected end of data"),
+        ]:
+            with self.subTest(data=data):
+                inbox.write_text(data, encoding="utf-8")
+                run = self.cli("predict", inbox, "--model", model)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn(error, run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+                self.assertEqual(run.stdout, "")
+
+    def test_train_csv_requires_label_header(self):
+        source = self.path / "labeled.csv"
+        source.write_text("id,text\nA,example\n", encoding="utf-8")
+        run = self.cli("train", source, "--model", self.path / "model.json")
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn("missing required columns: label", run.stderr)
