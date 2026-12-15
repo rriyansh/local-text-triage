@@ -1,2 +1,24 @@
-# dl-llm-from-scratch-live
-Learn scalar autograd, neural networks, attention, and character generation with live terminal demos.
+# Local Text Triage
+
+Route short issue and support-ticket messages to labels with a small, offline NumPy classifier. Cases the model cannot confidently route go to a review queue instead of being silently assigned.
+
+## Run the sample
+
+From the repository root, in a Python environment with NumPy:
+
+~~~sh
+python -m pip install numpy
+python triage.py train examples/labeled.jsonl --model /tmp/triage-model.json
+python triage.py predict examples/inbox.jsonl --model /tmp/triage-model.json --threshold .80 --output /tmp/routing.jsonl --review /tmp/review.jsonl
+python -m unittest discover -s tests
+~~~
+
+Training takes newline-delimited JSON records with `text` and `label`; prediction takes nonempty `text` and an optional unique string `id` (missing IDs default to the source line number). Both commands also accept CSV with matching column names. Training writes a JSON checkpoint and prints held-out metrics. The examples are synthetic, so use your own representative labeled set before choosing a threshold.
+
+## Review before acting
+
+- `routed` records include the suggested label and confidence. Inspect routing coverage alongside macro-F1: a higher threshold can route fewer tickets, even when the automatic predictions look better.
+- `no_known_tokens` means the vocabulary had no matching tokens for the text. `below_confidence_threshold` means the model scored it but did not meet the threshold. Both appear in the review queue.
+- The review file includes the original message text. Keep it local or in approved storage, especially if you're routing real support tickets.
+
+The CLI routes local files only. It does not connect to a ticketing system, write back to a repository, or guarantee calibrated probabilities.
