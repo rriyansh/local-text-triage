@@ -52,6 +52,37 @@ class TriageTests(unittest.TestCase):
         self.assertEqual([item["review_reason"] for item in cases], ["no_known_tokens"])
         self.assertEqual(cases[0]["text"], "quetzal glockenspiel")
 
+    def test_token_coverage_gate_reviews_sparse_matches_without_changing_defaults(self):
+        model, _ = self.train()
+        inbox = self.path / "coverage.csv"
+        inbox.write_text("id,text\nA,invoice quetzal glockenspiel xylophonic\n"
+                         "B,invoice quetzal\nC,quetzal\n", encoding="utf-8")
+        review = self.path / "coverage.jsonl"
+        args = ("predict", inbox, "--model", model, "--threshold", "0")
+        baseline = self.cli(*args)
+        self.assertEqual(baseline.returncode, 0, baseline.stderr)
+        self.assertEqual(json.loads(baseline.stdout.splitlines()[0])["status"], "routed")
+        gated = self.cli(*args, "--min-token-coverage", ".5", "--review", review)
+        self.assertEqual(gated.returncode, 0, gated.stderr)
+        sparse, boundary, unknown = map(json.loads, gated.stdout.splitlines())
+        self.assertEqual((sparse["status"], sparse["review_reason"], sparse["token_coverage"]),
+                         ("review", "below_token_coverage_threshold", .25))
+        self.assertIsNone(sparse["label"])
+        self.assertIsNotNone(sparse["suggestion"])
+        self.assertEqual((boundary["status"], boundary["token_coverage"]), ("routed", .5))
+        self.assertEqual(unknown["review_reason"], "no_known_tokens")
+        self.assertEqual([json.loads(row)["id"] for row in review.read_text().splitlines()], ["A", "C"])
+
+    def test_rejects_invalid_token_coverage_threshold(self):
+        model, _ = self.train()
+        for value in ("-0.1", "1.1", "nan", "inf"):
+            with self.subTest(value=value):
+                run = self.cli("predict", DATA / "inbox.jsonl", "--model", model,
+                               "--min-token-coverage", value)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn("ratio must be between zero and one", run.stderr)
+                self.assertEqual(run.stdout, "")
+
     def test_override_threshold_and_never_overwrite_checkpoint(self):
         model, _ = self.train()
         before = model.read_bytes()

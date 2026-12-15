@@ -120,13 +120,18 @@ def probability(x, weights):
     return softmax(np.tanh(x @ w1 + b1) @ w2 + b2)
 
 
-def decisions(rows, coverage, probs, labels, threshold):
+def decisions(rows, coverage, probs, labels, threshold, min_token_coverage=0):
     result = []
     for row, fraction, scores in zip(rows, coverage, probs):
         best = int(scores.argmax())
         confidence = float(scores[best])
-        reason = ("no_known_tokens" if fraction == 0 else
-                  "below_confidence_threshold" if confidence < threshold else None)
+        reason = None
+        if fraction == 0:
+            reason = "no_known_tokens"
+        elif fraction < min_token_coverage:
+            reason = "below_token_coverage_threshold"
+        elif confidence < threshold:
+            reason = "below_confidence_threshold"
         result.append({"id": row["id"], "status": "review" if reason else "routed",
                        "label": None if reason else labels[best],
                        "suggestion": None if fraction == 0 else labels[best],
@@ -237,6 +242,8 @@ def main(argv=None):
     predict.add_argument("--output", type=Path)
     predict.add_argument("--review", type=Path, help="JSONL review queue containing source text")
     predict.add_argument("--threshold", type=float)
+    predict.add_argument("--min-token-coverage", type=float, default=0.0,
+                         help="review if the fraction of known tokens is below this minimum (0 to disable)")
     args = parser.parse_args(argv)
 
     try:
@@ -263,7 +270,8 @@ def main(argv=None):
             labels, vocab, weights, default = load_model(args.model)
             x, coverage = vectorize(rows, vocab)
             result = decisions(rows, coverage, probability(x, weights), labels,
-                               default if args.threshold is None else ratio(args.threshold))
+                               default if args.threshold is None else ratio(args.threshold),
+                               min_token_coverage=ratio(args.min_token_coverage))
             if args.output:
                 write_text(args.output, stream_json(result))
             else:
