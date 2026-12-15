@@ -31,8 +31,11 @@ def unique_json_object(pairs):
 def read_rows(path, *, labeled=False):
     if path.stat().st_size > 16 * 1024 * 1024:
         raise ValueError("dataset exceeds 16 MiB")
-    with path.open(encoding="utf-8", newline="") as handle:
-        if path.suffix.lower() == ".csv":
+    suffix = path.suffix.lower()
+    # Spreadsheet CSV exports can prefix the first header with a UTF-8 BOM.
+    encoding = "utf-8-sig" if suffix == ".csv" else "utf-8"
+    with path.open(encoding=encoding, newline="") as handle:
+        if suffix == ".csv":
             reader = csv.reader(handle, strict=True)
             fields = next(reader, [])
             if not fields or any(not name.strip() for name in fields) or len(set(fields)) != len(fields):
@@ -50,7 +53,7 @@ def read_rows(path, *, labeled=False):
                     yield reader.line_num, dict(zip(fields, record))
 
             raw = parse_records()
-        elif path.suffix.lower() == ".jsonl":
+        elif suffix == ".jsonl":
             def parse_lines():
                 for n, line in enumerate(handle, 1):
                     if line.strip():
