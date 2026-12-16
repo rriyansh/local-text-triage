@@ -27,6 +27,22 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         return model, json.loads(run.stdout)
 
+    def test_jsonl_uses_line_numbers_only_for_missing_ids(self):
+        from triage import read_rows
+
+        path = self.path / "ids.jsonl"
+        path.write_text('{"text":"ticket"}\n', encoding="utf-8")
+        self.assertEqual(read_rows(path)[0]["id"], "1")
+        for invalid in (None, False, 0, "", [], {}):
+            with self.subTest(invalid=invalid):
+                path.write_text(json.dumps({"text": "ticket", "id": invalid}) + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "id must be a unique nonempty string"):
+                    read_rows(path)
+
+        csv_path = self.path / "ids.csv"
+        csv_path.write_text("id,text\n,ticket\n", encoding="utf-8")
+        self.assertEqual(read_rows(csv_path)[0]["id"], "2")
+
     def test_train_deterministically_and_report_holdout(self):
         model, summary = self.train()
         self.assertEqual(summary["train_rows"] + summary["validation_rows"], 18)

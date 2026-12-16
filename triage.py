@@ -73,7 +73,9 @@ def read_rows(path, *, labeled=False):
                 raise ValueError(f"row {n}: expected an object")
             if not isinstance(row.get("text"), str) or not row["text"].strip():
                 raise ValueError(f"row {n}: text must be nonempty")
-            row_id = row.get("id") or str(n)
+            row_id = row.get("id", str(n))
+            if suffix == ".csv" and row_id == "":
+                row_id = str(n)
             label = row.get("label")
             if not isinstance(row_id, str) or not row_id.strip() or row_id in ids:
                 raise ValueError(f"row {n}: id must be a unique nonempty string")

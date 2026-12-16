@@ -20,7 +20,7 @@ Use a new output directory for each run. The CLI refuses to overwrite existing
 checkpoints and reports; the shell example uses a fresh temporary directory so
 it is safe to repeat. Remove that directory when you no longer need its files.
 
-Training takes newline-delimited JSON records with `text` and `label`; prediction takes nonempty `text` and an optional unique string `id` (missing IDs default to the source line number). Both commands also accept UTF-8 CSV with matching column names, including spreadsheet exports with a UTF-8 byte-order mark. Duplicate JSON object keys and duplicate CSV headers are rejected rather than silently replacing earlier fields. Training writes a JSON checkpoint and prints held-out metrics. The examples are synthetic, so use your own representative labeled set before choosing a threshold.
+Training takes newline-delimited JSON records with `text` and `label`; prediction takes nonempty `text` and an optional unique string `id` (omitted JSONL IDs or blank CSV ID cells default to the source line number; explicit JSONL IDs must be nonempty strings). Both commands also accept UTF-8 CSV with matching column names, including spreadsheet exports with a UTF-8 byte-order mark. Duplicate JSON object keys and duplicate CSV headers are rejected rather than silently replacing earlier fields. Training writes a JSON checkpoint and prints held-out metrics. The examples are synthetic, so use your own representative labeled set before choosing a threshold.
 
 ## Review before acting
 
