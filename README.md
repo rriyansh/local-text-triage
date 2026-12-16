@@ -57,7 +57,8 @@ Isotonic regression estimates **whether the model's top suggestion is correct**;
 it does not change which class wins or calibrate the whole class distribution.
 A calibrated checkpoint applies the mapping automatically during prediction.
 No-known-token inputs still go to review with no confidence. Existing checkpoints
-continue to use raw scores.
+continue to use raw scores. Newly calibrated checkpoints use format version 2,
+which older clients reject rather than silently using raw scores.
 
 The training command prints raw and calibrated reports on the same untouched
 evaluation rows at the same threshold. ECE uses 10 equal-width bins in `[0, 1]`

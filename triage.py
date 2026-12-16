@@ -291,6 +291,7 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
     fit_scores = pc.max(axis=1)
     fit_correct = np.asarray(labels)[pc.argmax(axis=1)] == yc
     state = model["calibration"] = fit_calibration(fit_scores, fit_correct)
+    model["version"] = 2
     calibrated_result = metrics(validation, pv, decisions(validation, cv, pv, labels, threshold,
                                                           calibration=state), labels)
     scores = pv[cv > 0].max(axis=1)
@@ -310,7 +311,8 @@ def load_model(path, *, with_calibration=False):
         raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
     except DuplicateJSONKey as exc:
         raise ValueError(f"invalid checkpoint: {exc}") from exc
-    if not isinstance(raw, dict) or raw.get("version") != 1:
+    if (not isinstance(raw, dict) or type(raw.get("version")) is not int or
+            raw["version"] not in (1, 2)):
         raise ValueError("unsupported checkpoint version")
     labels, vocab = raw["labels"], raw["vocabulary"]
     for values, minimum, cap in ((labels, 2, 1000), (vocab, 1, MAX_VOCAB)):
@@ -325,7 +327,9 @@ def load_model(path, *, with_calibration=False):
         raise ValueError("invalid checkpoint weight shapes")
     if any(not np.isfinite(w).all() for w in weights):
         raise ValueError("checkpoint weights must be finite")
-    state = check_calibration(raw["calibration"]) if "calibration" in raw else None
+    if raw["version"] == 1 and "calibration" in raw:
+        raise ValueError("version 1 checkpoint cannot contain calibration")
+    state = check_calibration(raw.get("calibration")) if raw["version"] == 2 else None
     result = labels, vocab, weights, ratio(raw["threshold"])
     return (*result, state) if with_calibration else result
 

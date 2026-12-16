@@ -70,11 +70,18 @@ class CalibrationTests(unittest.TestCase):
             self.assertEqual(rows[-1]["review_reason"], "no_known_tokens")
             self.assertIsNone(rows[-1]["confidence"])
             checkpoint = json.loads(model.read_text())
+            self.assertEqual(checkpoint["version"], 2)
             saved = checkpoint.pop("calibration")
+            model.write_text(json.dumps(checkpoint))
+            missing = cli("predict", evaluation, "--model", str(model))
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("invalid checkpoint calibration", missing.stderr)
+            checkpoint["version"] = 1
             self.assertEqual(rows[0]["confidence"], round(calibrated(1.0, saved), 6))
             model.write_text(json.dumps(checkpoint))
             legacy = cli("predict", evaluation, "--model", str(model))
             self.assertEqual(legacy.returncode, 0, legacy.stderr)
+            checkpoint["version"] = 2
             checkpoint["calibration"] = {**saved, "values": [-1] * len(saved["values"])}
             model.write_text(json.dumps(checkpoint))
             bad = cli("predict", evaluation, "--model", str(model))
