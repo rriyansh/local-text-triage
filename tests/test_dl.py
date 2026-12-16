@@ -74,6 +74,17 @@ class AttentionTests(unittest.TestCase):
         np.testing.assert_allclose(weights, [[0.5, 0.5], [0.5, 0.5]])
         np.testing.assert_allclose(out, [[2, 4], [2, 4]])
 
+    def test_large_scaled_scores_keep_normalized_weights(self):
+        with np.errstate(all="raise"):
+            values, weights = self_attention([[9e153, 9e153, 9e153, 9e153],
+                                              [-9e153, -9e153, -9e153, -9e153]])
+        np.testing.assert_array_equal(weights, np.eye(2))
+        self.assertTrue(np.isfinite(values).all())
+
+    def test_rejects_unrepresentable_scores_under_strict_numpy_settings(self):
+        with np.errstate(all="raise"), self.assertRaisesRegex(ValueError, "overflowed"):
+            self_attention([[1e200]])
+
     def test_rejects_incompatible_projection(self):
         with self.assertRaises(ValueError):
             self_attention([[2, 4]], w_key=[[1], [1]])
