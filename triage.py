@@ -1,12 +1,14 @@
 """Train and run an offline issue-routing model using only NumPy and the stdlib."""
 import argparse
 from collections import Counter
+from bisect import bisect_left
 import csv
 import json
 import math
 from pathlib import Path
 import re
 import sys
+import unicodedata
 
 import numpy as np
 
@@ -140,11 +142,77 @@ def probability(x, weights):
     return softmax(np.tanh(x @ w1 + b1) @ w2 + b2)
 
 
-def decisions(rows, coverage, probs, labels, threshold, min_token_coverage=0):
+def validate_groups(groups):
+    seen = set()
+    for name, rows in groups:
+        for row in rows:
+            key = tuple(tokens(unicodedata.normalize("NFKC", row["text"])))
+            if key in seen:
+                raise ValueError(f"duplicate or overlapping normalized text in {name} set")
+            seen.add(key)
+
+
+def fit_calibration(scores, correct):
+    """Weighted pool-adjacent-violators on top-label correctness."""
+    if not 20 <= len(scores) <= 10_000 or len(set(correct)) != 2 or len(set(scores)) < 2:
+        raise ValueError("calibration needs 20–10000 token-bearing rows, both correct and incorrect predictions, and varied scores")
+    groups = {}
+    order = np.argsort(scores)
+    for i in order:
+        score, hit = float(scores[i]), int(correct[i])
+        n, wins = groups.get(score, (0, 0))
+        groups[score] = (n + 1, wins + hit)
+    blocks = []
+    for score, (count, hits) in groups.items():
+        blocks.append((score, count, hits))
+        while len(blocks) > 1:
+            _, n, wins = blocks[-2]
+            edge, m, hits = blocks[-1]
+            if wins * m <= hits * n:
+                break
+            blocks[-2:] = [(edge, n + m, wins + hits)]
+    return {"method": "isotonic_top_label", "upper_edges": [x for x, _, _ in blocks],
+            "values": [hits / n for _, n, hits in blocks]}
+
+
+def check_calibration(state):
+    if not isinstance(state, dict) or state.get("method") != "isotonic_top_label":
+        raise ValueError("invalid checkpoint calibration method")
+    edges, values = state.get("upper_edges"), state.get("values")
+    if (not isinstance(edges, list) or not isinstance(values, list) or
+            not 1 <= len(edges) == len(values) <= 10_000 or
+            any(type(x) not in (float, int) or not 0 <= x <= 1 for x in edges + values) or
+            any(x >= y for x, y in zip(edges, edges[1:])) or
+            any(x > y for x, y in zip(values, values[1:]))):
+        raise ValueError("invalid checkpoint calibration mapping")
+    return state
+
+
+def calibrated(score, state):
+    i = bisect_left(state["upper_edges"], score)
+    return state["values"][min(i, len(state["values"]) - 1)]
+
+
+def expected_calibration_error(scores, correct):
+    """Ten equal-width bins; probability 1 goes in the last bin."""
+    if not len(scores):
+        return None
+    error = 0.0
+    bins = np.minimum((np.asarray(scores) * 10).astype(int), 9)
+    for i in range(10):
+        mask = bins == i
+        if mask.any():
+            error += mask.sum() * abs(np.mean(np.asarray(scores)[mask]) - np.mean(correct[mask]))
+    return float(error / len(scores))
+
+
+def decisions(rows, coverage, probs, labels, threshold, min_token_coverage=0, calibration=None):
     result = []
     for row, fraction, scores in zip(rows, coverage, probs):
         best = int(scores.argmax())
         confidence = float(scores[best])
+        if calibration is not None and fraction > 0:
+            confidence = calibrated(confidence, calibration)
         reason = None
         if fraction == 0:
             reason = "no_known_tokens"
@@ -169,15 +237,25 @@ def metrics(validation, probs, results, labels):
     for label in labels:
         tp = sum(a == b == label for a, b in zip(guesses, truth))
         predicted, actual = guesses.count(label), truth.count(label)
-        f1s.append(2 * tp / (predicted + actual))
+        if predicted + actual:
+            f1s.append(2 * tp / (predicted + actual))
     return {"validation_rows": len(truth), "accuracy": sum(a == b for a, b in zip(guesses, truth)) / len(truth),
             "macro_f1": float(np.mean(f1s)), "routing_coverage": len(routed) / len(truth),
             "routed_accuracy": (sum(a == b for a, b in routed) / len(routed)) if routed else None}
 
 
-def fit(rows, *, seed, fraction, epochs, hidden, threshold):
+def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, evaluation=None):
     rng = np.random.default_rng(seed)
-    train, validation, labels = split(rows, fraction, rng)
+    if calibration is None:
+        train, validation, labels = split(rows, fraction, rng)
+    else:
+        validate_groups((("training", rows), ("calibration", calibration), ("evaluation", evaluation)))
+        train, validation = rows, evaluation
+        labels = sorted({r["label"] for r in train})
+        if not 2 <= len(labels) <= 1000:
+            raise ValueError("training requires 2 to 1000 labels")
+        if any(r["label"] not in labels for r in calibration + evaluation):
+            raise ValueError("calibration and evaluation labels must occur in training")
     counts = Counter(t for r in train for t in tokens(r["text"]))
     vocab = sorted(counts, key=lambda t: (-counts[t], t))[:MAX_VOCAB]
     if not vocab:
@@ -203,18 +281,38 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold):
     weights = (w1, b1, w2, b2)
     pv = probability(xv, weights)
     result = metrics(validation, pv, decisions(validation, cv, pv, labels, threshold), labels)
-    return {"version": 1, "labels": labels, "vocabulary": vocab, "threshold": threshold,
-            "weights": [p.tolist() for p in weights]}, {"train_rows": len(train), **result}
+    model = {"version": 1, "labels": labels, "vocabulary": vocab, "threshold": threshold,
+             "weights": [p.tolist() for p in weights]}
+    if calibration is None:
+        return model, {"train_rows": len(train), **result}
+    xc, cc = vectorize(calibration, vocab)
+    pc = probability(xc[cc > 0], weights)
+    yc = np.array([r["label"] for r, c in zip(calibration, cc) if c > 0])
+    fit_scores = pc.max(axis=1)
+    fit_correct = np.asarray(labels)[pc.argmax(axis=1)] == yc
+    state = model["calibration"] = fit_calibration(fit_scores, fit_correct)
+    model["version"] = 2
+    calibrated_result = metrics(validation, pv, decisions(validation, cv, pv, labels, threshold,
+                                                          calibration=state), labels)
+    scores = pv[cv > 0].max(axis=1)
+    correct = (np.asarray(labels)[pv.argmax(axis=1)] == [r["label"] for r in validation])[cv > 0]
+    return model, {"train_rows": len(train), "calibration_rows": len(calibration),
+                   "calibration_eligible_rows": len(pc), "evaluation_rows": len(validation),
+                   "ece_eligible_rows": len(scores), "ece_bins": 10, "threshold": threshold,
+                   "raw": {**result, "ece": expected_calibration_error(scores, correct)},
+                   "calibrated": {**calibrated_result,
+                                  "ece": expected_calibration_error([calibrated(x, state) for x in scores], correct)}}
 
 
-def load_model(path):
+def load_model(path, *, with_calibration=False):
     if path.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("checkpoint exceeds 32 MiB")
     try:
         raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
     except DuplicateJSONKey as exc:
         raise ValueError(f"invalid checkpoint: {exc}") from exc
-    if not isinstance(raw, dict) or raw.get("version") != 1:
+    if (not isinstance(raw, dict) or type(raw.get("version")) is not int or
+            raw["version"] not in (1, 2)):
         raise ValueError("unsupported checkpoint version")
     labels, vocab = raw["labels"], raw["vocabulary"]
     for values, minimum, cap in ((labels, 2, 1000), (vocab, 1, MAX_VOCAB)):
@@ -229,7 +327,11 @@ def load_model(path):
         raise ValueError("invalid checkpoint weight shapes")
     if any(not np.isfinite(w).all() for w in weights):
         raise ValueError("checkpoint weights must be finite")
-    return labels, vocab, weights, ratio(raw["threshold"])
+    if raw["version"] == 1 and "calibration" in raw:
+        raise ValueError("version 1 checkpoint cannot contain calibration")
+    state = check_calibration(raw.get("calibration")) if raw["version"] == 2 else None
+    result = labels, vocab, weights, ratio(raw["threshold"])
+    return (*result, state) if with_calibration else result
 
 
 def ratio(value):
@@ -259,6 +361,8 @@ def main(argv=None):
     train.add_argument("--epochs", type=int, default=140)
     train.add_argument("--hidden", type=int, default=24)
     train.add_argument("--threshold", type=float, default=.70)
+    train.add_argument("--calibration-data", type=Path, help="separate labeled set for optional top-label calibration")
+    train.add_argument("--evaluation-data", type=Path, help="untouched labeled evaluation set (required with calibration)")
     predict = commands.add_parser("predict", help="classify a batch and write cases for human review")
     predict.add_argument("data", type=Path)
     predict.add_argument("--model", type=Path, required=True)
@@ -275,9 +379,15 @@ def main(argv=None):
                 raise ValueError("validation fraction must be strictly between zero and one")
             if not 1 <= args.hidden <= MAX_HIDDEN or not 1 <= args.epochs <= 2000 or args.seed < 0:
                 raise ValueError("hidden must be 1–128, epochs 1–2000, and seed nonnegative")
+            if bool(args.calibration_data) != bool(args.evaluation_data):
+                raise ValueError("provide --calibration-data and --evaluation-data together")
             model, result = fit(read_rows(args.data, labeled=True), seed=args.seed,
                                 fraction=args.validation_fraction, epochs=args.epochs,
-                                hidden=args.hidden, threshold=ratio(args.threshold))
+                                hidden=args.hidden, threshold=ratio(args.threshold),
+                                calibration=(read_rows(args.calibration_data, labeled=True)
+                                             if args.calibration_data else None),
+                                evaluation=(read_rows(args.evaluation_data, labeled=True)
+                                            if args.evaluation_data else None))
             checkpoint = json.dumps(model, allow_nan=False, sort_keys=True) + "\n"
             if len(checkpoint.encode("utf-8")) > 32 * 1024 * 1024:
                 raise ValueError("checkpoint exceeds 32 MiB; reduce hidden width")
@@ -290,11 +400,11 @@ def main(argv=None):
                 if destination and destination.exists():
                     raise FileExistsError(f"refusing to overwrite {destination}")
             rows = read_rows(args.data)
-            labels, vocab, weights, default = load_model(args.model)
+            labels, vocab, weights, default, state = load_model(args.model, with_calibration=True)
             x, coverage = vectorize(rows, vocab)
             result = decisions(rows, coverage, probability(x, weights), labels,
                                default if args.threshold is None else ratio(args.threshold),
-                               min_token_coverage=ratio(args.min_token_coverage))
+                               min_token_coverage=ratio(args.min_token_coverage), calibration=state)
             if args.output:
                 write_text(args.output, stream_json(result))
             else:
