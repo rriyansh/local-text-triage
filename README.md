@@ -31,6 +31,45 @@ Training takes newline-delimited JSON records with `text` and `label`; predictio
 
 The CLI routes local files only. It does not connect to a ticketing system, write back to a repository, or guarantee calibrated probabilities.
 
+## Optional confidence calibration
+
+Provide three **separate labeled** JSONL or CSV files. In this mode, every row in
+`training.jsonl` fits the classifier, `calibration.jsonl` fits an isotonic mapping,
+and `evaluation.jsonl` is used only to report final metrics. With neither flag,
+the normal stratified validation split and raw prediction behavior are unchanged.
+
+~~~sh
+python triage.py train training.jsonl --calibration-data calibration.jsonl \
+  --evaluation-data evaluation.jsonl --threshold .80 --model calibrated.json
+python triage.py predict examples/inbox.jsonl --model calibrated.json \
+  --min-token-coverage .50 --output routed.jsonl --review review.jsonl
+~~~
+
+Keep tickets from the same incident, template, or source group together and use
+representative later tickets for final evaluation. Case, compatibility Unicode,
+whitespace and punctuation variants that tokenize identically are rejected across
+splits and within each split; this does not detect semantic near-duplicates.
+Calibration needs 20–10,000 rows with known tokens, varying scores, and both
+correct and incorrect predictions. Twenty is a software minimum, not a sample-size
+recommendation.
+
+Isotonic regression estimates **whether the model's top suggestion is correct**;
+it does not change which class wins or calibrate the whole class distribution.
+A calibrated checkpoint applies the mapping automatically during prediction.
+No-known-token inputs still go to review with no confidence. Existing checkpoints
+continue to use raw scores.
+
+The training command prints raw and calibrated reports on the same untouched
+evaluation rows at the same threshold. ECE uses 10 equal-width bins in `[0, 1]`
+and weights each bin's absolute confidence–accuracy gap by its eligible row count.
+Both ECEs use exactly the same known-token rows (`ece_eligible_rows`; ECE is
+`null` if none). Routing coverage is routed rows / all evaluation rows; routed
+accuracy is measured only on routed rows. The separate `accuracy` field measures
+top-label accuracy before review and therefore does not change with calibration.
+Use a separate tuning set if you select thresholds after seeing a report, and
+check coverage and routed accuracy again on fresh tickets. Calibration can
+overfit small samples or degrade as the ticket mix changes.
+
 ## Optional deep-learning walkthrough
 
 Run `python demo.py --delay 0` to see scalar gradients, XOR training, causal attention, and character sampling on tiny examples. This is separate from the ticket router. The [learning guide](docs/learning.md) covers the math and maps examples to their source files.
