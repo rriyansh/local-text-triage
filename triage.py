@@ -210,7 +210,10 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold):
 def load_model(path):
     if path.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("checkpoint exceeds 32 MiB")
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
+    except DuplicateJSONKey as exc:
+        raise ValueError(f"invalid checkpoint: {exc}") from exc
     if not isinstance(raw, dict) or raw.get("version") != 1:
         raise ValueError("unsupported checkpoint version")
     labels, vocab = raw["labels"], raw["vocabulary"]

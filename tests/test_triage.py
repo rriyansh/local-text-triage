@@ -118,6 +118,24 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(run.returncode, 2)
         self.assertIn("duplicate normalized training text", run.stderr)
 
+    def test_predict_rejects_duplicate_checkpoint_routing_threshold(self):
+        model, _ = self.train()
+        original = model.read_text(encoding="utf-8").rstrip()
+        model.write_text(original[:-1] + ', "threshold": 0.0}\n', encoding="utf-8")
+        output = self.path / "routed.jsonl"
+        review = self.path / "review.jsonl"
+
+        run = self.cli("predict", DATA / "inbox.jsonl", "--model", model,
+                       "--output", output, "--review", review)
+
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("checkpoint", run.stderr)
+        self.assertIn("duplicate JSON key 'threshold'", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertEqual(run.stdout, "")
+        self.assertFalse(output.exists())
+        self.assertFalse(review.exists())
+
     def test_rejects_checkpoint_with_wrong_dimensions(self):
         model = self.path / "invalid.json"
         model.write_text('{"version":1,"labels":["a","b"],"vocabulary":["a"],"weights":[[[]],[],[],[]],"threshold":0.5}')
