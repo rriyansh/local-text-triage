@@ -2,6 +2,12 @@
 
 Route short issue and support-ticket messages to labels with a small, offline NumPy classifier. Cases the model cannot confidently route go to a review queue instead of being silently assigned.
 
+## Technology stack
+
+- **Model:** Python and NumPy implement the local text classifier. No external embedding service, model API, or ticketing credentials are required.
+- **CLI and formats:** Python’s standard library handles commands, CSV/JSONL input, JSON checkpoints, and routing and review outputs.
+- **Verification:** Python `unittest` tests the local workflow. The optional deep-learning walkthrough is separate from the default CLI.
+
 ## Run the sample
 
 From the repository root, in a Python environment with NumPy:
