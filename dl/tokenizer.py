@@ -31,7 +31,7 @@ class CharTokenizer:
     def decode(self, tokens):
         chars = []
         for token in tokens:
-            if not isinstance(token, Integral) or not 0 <= token < self.vocab_size:
+            if isinstance(token, bool) or not isinstance(token, Integral) or not 0 <= token < self.vocab_size:
                 raise ValueError(f"invalid token ID {token!r}")
             if token != self.pad_id:
                 chars.append(self._chars[token - 1])
@@ -39,7 +39,7 @@ class CharTokenizer:
 
     def pad(self, tokens, length):
         ids = list(tokens)
-        if not isinstance(length, Integral) or length < len(ids):
+        if isinstance(length, bool) or not isinstance(length, Integral) or length < len(ids):
             raise ValueError("requested length would truncate tokens")
         self.decode(ids)  # Validate input IDs without changing them.
         return ids + [self.pad_id] * (length - len(ids))

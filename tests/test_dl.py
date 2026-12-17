@@ -91,6 +91,14 @@ class AttentionTests(unittest.TestCase):
 
 
 class TextTests(unittest.TestCase):
+    def test_tokenizer_rejects_booleans_as_ids_or_lengths(self):
+        tokenizer = CharTokenizer().train("ab")
+        with self.assertRaisesRegex(ValueError, "invalid token ID"):
+            tokenizer.decode([True])
+        with self.assertRaises(ValueError):
+            tokenizer.pad([], True)
+        self.assertEqual(tokenizer.decode([np.int64(1)]), "a")
+
     def test_tokenizer_roundtrip_and_pad(self):
         tokenizer = CharTokenizer().train("éba")
         ids = tokenizer.encode("béa")
