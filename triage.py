@@ -296,16 +296,23 @@ def metrics(validation, probs, results, labels):
 def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, evaluation=None,
         min_token_coverage=0.0):
     rng = np.random.default_rng(seed)
-    if calibration is None:
+    if evaluation is None:
+        if calibration is not None:
+            raise ValueError("calibration requires a separate evaluation set")
         train, validation, labels = split(rows, fraction, rng)
     else:
-        validate_groups((("training", rows), ("calibration", calibration), ("evaluation", evaluation)))
+        groups = [("training", rows)]
+        if calibration is not None:
+            groups.append(("calibration", calibration))
+        groups.append(("evaluation", evaluation))
+        validate_groups(groups)
         train, validation = rows, evaluation
         labels = sorted({r["label"] for r in train})
         if not 2 <= len(labels) <= 1000:
             raise ValueError("training requires 2 to 1000 labels")
-        if any(r["label"] not in labels for r in calibration + evaluation):
-            raise ValueError("calibration and evaluation labels must occur in training")
+        for name, group in groups[1:]:
+            if any(row["label"] not in labels for row in group):
+                raise ValueError(f"{name} labels must occur in training")
     counts = Counter(t for r in train for t in tokens(r["text"]))
     vocab = sorted(counts, key=lambda t: (-counts[t], t))[:MAX_VOCAB]
     if not vocab:
@@ -336,6 +343,8 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
     model = {"version": 1, "labels": labels, "vocabulary": vocab, "threshold": threshold,
              "weights": [p.tolist() for p in weights]}
     if calibration is None:
+        if evaluation is not None:
+            result["validation_source"] = "external"
         return model, {"train_rows": len(train), **(policy if min_token_coverage else {}), **result}
     xc, cc = vectorize(calibration, vocab)
     pc = probability(xc[cc > 0], weights)
@@ -441,14 +450,15 @@ def main(argv=None):
     train.add_argument("data", type=Path)
     train.add_argument("--model", type=Path, required=True)
     train.add_argument("--seed", type=int, default=17)
-    train.add_argument("--validation-fraction", type=float, default=.25)
+    train.add_argument("--validation-fraction", type=float,
+                       help="stratified holdout fraction when no evaluation file is supplied (default: .25)")
     train.add_argument("--epochs", type=int, default=140)
     train.add_argument("--hidden", type=int, default=24)
     train.add_argument("--threshold", type=float, default=.70)
     train.add_argument("--min-token-coverage", type=float, default=0.0,
                        help="apply a minimum known-token fraction when evaluating routing (not saved)")
     train.add_argument("--calibration-data", type=Path, help="separate labeled set for optional top-label calibration")
-    train.add_argument("--evaluation-data", type=Path, help="untouched labeled evaluation set (required with calibration)")
+    train.add_argument("--evaluation-data", type=Path, help="untouched labeled holdout (with or without calibration)")
     predict = commands.add_parser("predict", help="classify a batch and write cases for human review")
     predict.add_argument("data", type=Path)
     predict.add_argument("--model", type=Path, required=True)
@@ -461,14 +471,17 @@ def main(argv=None):
 
     try:
         if args.command == "train":
-            if not 0 < ratio(args.validation_fraction) < 1:
+            fraction = .25 if args.validation_fraction is None else ratio(args.validation_fraction)
+            if args.evaluation_data and args.validation_fraction is not None:
+                raise ValueError("use --validation-fraction or --evaluation-data, not both")
+            if not 0 < fraction < 1:
                 raise ValueError("validation fraction must be strictly between zero and one")
             if not 1 <= args.hidden <= MAX_HIDDEN or not 1 <= args.epochs <= 2000 or args.seed < 0:
                 raise ValueError("hidden must be 1–128, epochs 1–2000, and seed nonnegative")
-            if bool(args.calibration_data) != bool(args.evaluation_data):
-                raise ValueError("provide --calibration-data and --evaluation-data together")
+            if args.calibration_data and not args.evaluation_data:
+                raise ValueError("--calibration-data requires --evaluation-data")
             model, result = fit(read_rows(args.data, labeled=True), seed=args.seed,
-                                fraction=args.validation_fraction, epochs=args.epochs,
+                                fraction=fraction, epochs=args.epochs,
                                 hidden=args.hidden, threshold=ratio(args.threshold),
                                 min_token_coverage=ratio(args.min_token_coverage),
                                 calibration=(read_rows(args.calibration_data, labeled=True)

@@ -31,6 +31,18 @@ Training takes newline-delimited JSON records with `text` and `label`; predictio
 
 The CLI routes local files only. It does not connect to a ticketing system, write back to a repository, or guarantee calibrated probabilities.
 
+## Evaluate on a separate holdout
+
+If you already have a labeled holdout (for example, next month's tickets), pass
+`--evaluation-data` without calibration. All rows in the training file fit the
+classifier. Holdout rows are only scored; they do not alter the vocabulary or
+weights. The CLI rejects normalized overlap, unknown holdout labels, and using
+`--validation-fraction` at the same time.
+
+~~~sh
+python triage.py train training.csv --evaluation-data later-tickets.csv --model model.json
+~~~
+
 ## Optional confidence calibration
 
 Provide three **separate labeled** JSONL or CSV files. In this mode, every row in

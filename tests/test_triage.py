@@ -319,6 +319,32 @@ class TriageTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertIn(f"row 1: {field} contains invalid Unicode", run.stderr)
 
+    def test_external_evaluation_without_calibration_uses_only_training_vocabulary(self):
+        training = self.path / "training.csv"
+        evaluation = self.path / "held-out.csv"
+        model = self.path / "holdout-model.json"
+        training.write_text("text,label\nrefund needed,billing\nreset login,access\n", encoding="utf-8")
+        args = ("train", training, "--model", model, "--evaluation-data", evaluation)
+        evaluation.write_text("text,label\nＲｅｆｕｎｄ needed,billing\n", encoding="utf-8")
+        result = self.cli(*args)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("overlapping normalized text in evaluation set", result.stderr)
+        self.assertFalse(model.exists())
+        evaluation.write_text("text,label\nrefund reimbursement,billing\naccount restore,access\n",
+                              encoding="utf-8")
+        conflict = self.cli(*args, "--validation-fraction", ".5")
+        self.assertEqual(conflict.returncode, 2, conflict.stderr)
+        self.assertIn("not both", conflict.stderr)
+        result = self.cli(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual((report["validation_source"], report["train_rows"], report["validation_rows"]),
+                         ("external", 2, 2))
+        checkpoint = json.loads(model.read_text(encoding="utf-8"))
+        self.assertEqual(checkpoint["version"], 1)
+        self.assertNotIn("reimbursement", checkpoint["vocabulary"])
+        self.assertNotIn("calibration", checkpoint)
+
     def test_spreadsheet_csv_with_bom_works_for_train_and_predict(self):
         data = self.path / "spreadsheet.csv"
         data.write_text("text,label\nbill invoice,billing\nbill due,billing\n"
