@@ -319,6 +319,33 @@ class TriageTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertIn(f"row 1: {field} contains invalid Unicode", run.stderr)
 
+    def test_label_coverage_gate_refuses_to_save_for_unseen_or_absent_labels(self):
+        training = self.path / "training.csv"
+        holdout = self.path / "holdout.csv"
+        model = self.path / "gated.json"
+        training.write_text("text,label\nrefund needed,billing\nreset login,access\n", encoding="utf8")
+        args = ("train", training, "--evaluation-data", holdout, "--threshold", "0",
+                "--min-label-coverage", ".5", "--model", model)
+        for contents, expected in (
+            ("refund question,billing\npasswordless words,access\n", 0),
+            ("refund question,billing\n", None),
+        ):
+            with self.subTest(expected=expected):
+                holdout.write_text("text,label\n" + contents, encoding="utf8")
+                run = self.cli(*args)
+                self.assertEqual(run.returncode, 1, run.stderr)
+                gate = json.loads(run.stdout)["label_coverage_gate"]
+                self.assertEqual(gate["by_label"]["access"], expected)
+                self.assertEqual(gate["unmet_labels"], ["access"])
+                self.assertFalse(gate["passed"])
+                self.assertFalse(model.exists())
+        holdout.write_text("text,label\nrefund question,billing\nlogin question,access\n",
+                           encoding="utf8")
+        run = self.cli(*args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(json.loads(run.stdout)["label_coverage_gate"]["passed"])
+        self.assertTrue(model.is_file())
+
     def test_unicode_tokenization_is_opt_in_and_persisted(self):
         training = self.path / "training.csv"
         holdout = self.path / "holdout.csv"

@@ -91,6 +91,12 @@ held-out support, routed and review counts, routing coverage, and routed accurac
 Coverage is `null` for labels absent from evaluation; routed accuracy is `null`
 when no tickets of that label were routed. This makes it easier to spot a
 small class that is rarely routed even when overall coverage looks healthy.
+For CI, pass `--min-label-coverage .50` to require at least half the held-out
+tickets for every true label to be routed. Without calibration it uses raw
+confidence; with it the gate uses calibrated confidence. A failed gate (including
+a missing label in the held-out data) prints its report, exits 1, and leaves the
+new checkpoint unwritten. This checks coverage, not whether a routed label is
+correct; review routed accuracy alongside it.
 Use a separate tuning set if you select thresholds after seeing a report, and
 check coverage and routed accuracy again on fresh tickets. Calibration can
 overfit small samples or degrade as the ticket mix changes.

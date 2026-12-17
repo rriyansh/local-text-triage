@@ -495,6 +495,8 @@ def main(argv=None):
     train.add_argument("--threshold", type=float, default=.70)
     train.add_argument("--min-token-coverage", type=float, default=0.0,
                        help="apply a minimum known-token fraction when evaluating routing (not saved)")
+    train.add_argument("--min-label-coverage", type=float, metavar="FRACTION",
+                       help="require routing coverage for every true holdout label; exit 1 and do not save on a miss")
     train.add_argument("--normalize-unicode", action="store_true",
                        help="use NFKC tokenization for new checkpoints (legacy default is unchanged)")
     train.add_argument("--calibration-data", type=Path, help="separate labeled set for optional top-label calibration")
@@ -511,6 +513,8 @@ def main(argv=None):
 
     try:
         if args.command == "train":
+            minimum_coverage = (None if args.min_label_coverage is None
+                                else ratio(args.min_label_coverage))
             fraction = .25 if args.validation_fraction is None else ratio(args.validation_fraction)
             if args.evaluation_data and args.validation_fraction is not None:
                 raise ValueError("use --validation-fraction or --evaluation-data, not both")
@@ -529,6 +533,18 @@ def main(argv=None):
                                              if args.calibration_data else None),
                                 evaluation=(read_rows(args.evaluation_data, labeled=True)
                                             if args.evaluation_data else None))
+            if minimum_coverage is not None:
+                measured = result["calibrated"] if args.calibration_data else result
+                by_label = {label: row["routing_coverage"] for label, row in measured["by_label"].items()}
+                missed = [label for label, coverage in by_label.items()
+                          if coverage is None or coverage < minimum_coverage]
+                result["label_coverage_gate"] = {
+                    "minimum": minimum_coverage, "by_label": by_label, "unmet_labels": missed,
+                    "passed": not missed, "score_mode": "calibrated" if args.calibration_data else "raw",
+                }
+                if missed:
+                    print(json.dumps(result, sort_keys=True))
+                    return 1
             checkpoint = json.dumps(model, allow_nan=False, sort_keys=True) + "\n"
             if len(checkpoint.encode("utf-8")) > 32 * 1024 * 1024:
                 raise ValueError("checkpoint exceeds 32 MiB; reduce hidden width")
