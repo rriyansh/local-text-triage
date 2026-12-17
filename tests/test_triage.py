@@ -12,6 +12,24 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    def test_training_metrics_can_match_prediction_token_coverage_policy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            rows = path / "labeled.csv"
+            rows.write_text("text,label\npayment id1,billing\npayment id2,billing\n"
+                            "login id3,access\nlogin id4,access\n", encoding="utf-8")
+            common = ("train", rows, "--threshold", "0", "--epochs", "1")
+            base_model = path / "base.json"
+            base = self.cli(*common, "--model", base_model)
+            stricter_model = path / "strict.json"
+            stricter = self.cli(*common, "--model", stricter_model, "--min-token-coverage", "1")
+            self.assertEqual(base.returncode, 0, base.stderr)
+            self.assertEqual(stricter.returncode, 0, stricter.stderr)
+            self.assertEqual(json.loads(base.stdout)["routing_coverage"], 1)
+            self.assertEqual(json.loads(stricter.stdout)["routing_coverage"], 0)
+            self.assertEqual(json.loads(stricter.stdout)["min_token_coverage"], 1)
+            self.assertEqual(base_model.read_bytes(), stricter_model.read_bytes())
+
     def test_serialized_artifacts_use_lf_and_utf8(self):
         from triage import stream_json, write_text
 

@@ -274,7 +274,8 @@ def metrics(validation, probs, results, labels):
             "routed_accuracy": (sum(a == b for a, b in routed) / len(routed)) if routed else None}
 
 
-def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, evaluation=None):
+def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, evaluation=None,
+        min_token_coverage=0.0):
     rng = np.random.default_rng(seed)
     if calibration is None:
         train, validation, labels = split(rows, fraction, rng)
@@ -311,11 +312,12 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
             p -= .02 * (m / (1 - .9**epoch)) / (np.sqrt(v / (1 - .999**epoch)) + 1e-8)
     weights = (w1, b1, w2, b2)
     pv = probability(xv, weights)
-    result = metrics(validation, pv, decisions(validation, cv, pv, labels, threshold), labels)
+    policy = {"min_token_coverage": min_token_coverage}
+    result = metrics(validation, pv, decisions(validation, cv, pv, labels, threshold, **policy), labels)
     model = {"version": 1, "labels": labels, "vocabulary": vocab, "threshold": threshold,
              "weights": [p.tolist() for p in weights]}
     if calibration is None:
-        return model, {"train_rows": len(train), **result}
+        return model, {"train_rows": len(train), **(policy if min_token_coverage else {}), **result}
     xc, cc = vectorize(calibration, vocab)
     pc = probability(xc[cc > 0], weights)
     yc = np.array([r["label"] for r, c in zip(calibration, cc) if c > 0])
@@ -324,12 +326,13 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
     state = model["calibration"] = fit_calibration(fit_scores, fit_correct)
     model["version"] = 2
     calibrated_result = metrics(validation, pv, decisions(validation, cv, pv, labels, threshold,
-                                                          calibration=state), labels)
+                                                          calibration=state, **policy), labels)
     scores = pv[cv > 0].max(axis=1)
     correct = (np.asarray(labels)[pv.argmax(axis=1)] == [r["label"] for r in validation])[cv > 0]
     return model, {"train_rows": len(train), "calibration_rows": len(calibration),
                    "calibration_eligible_rows": len(pc), "evaluation_rows": len(validation),
                    "ece_eligible_rows": len(scores), "ece_bins": 10, "threshold": threshold,
+                   **(policy if min_token_coverage else {}),
                    "raw": {**result, "ece": expected_calibration_error(scores, correct)},
                    "calibrated": {**calibrated_result,
                                   "ece": expected_calibration_error([calibrated(x, state) for x in scores], correct)}}
@@ -398,6 +401,8 @@ def main(argv=None):
     train.add_argument("--epochs", type=int, default=140)
     train.add_argument("--hidden", type=int, default=24)
     train.add_argument("--threshold", type=float, default=.70)
+    train.add_argument("--min-token-coverage", type=float, default=0.0,
+                       help="apply a minimum known-token fraction when evaluating routing (not saved)")
     train.add_argument("--calibration-data", type=Path, help="separate labeled set for optional top-label calibration")
     train.add_argument("--evaluation-data", type=Path, help="untouched labeled evaluation set (required with calibration)")
     predict = commands.add_parser("predict", help="classify a batch and write cases for human review")
@@ -421,6 +426,7 @@ def main(argv=None):
             model, result = fit(read_rows(args.data, labeled=True), seed=args.seed,
                                 fraction=args.validation_fraction, epochs=args.epochs,
                                 hidden=args.hidden, threshold=ratio(args.threshold),
+                                min_token_coverage=ratio(args.min_token_coverage),
                                 calibration=(read_rows(args.calibration_data, labeled=True)
                                              if args.calibration_data else None),
                                 evaluation=(read_rows(args.evaluation_data, labeled=True)
