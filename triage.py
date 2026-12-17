@@ -118,7 +118,10 @@ def vectorize(rows, vocabulary):
 
 def split(rows, fraction, rng):
     train, validation = [], []
-    labels = sorted({r["label"] for r in rows})
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["label"], []).append(row)
+    labels = sorted(groups)
     if not 2 <= len(labels) <= 1000:
         raise ValueError("training requires 2 to 1000 labels")
     seen = set()
@@ -128,7 +131,7 @@ def split(rows, fraction, rng):
             raise ValueError("duplicate normalized training text; remove duplicates before splitting")
         seen.add(key)
     for label in labels:
-        bucket = [r for r in rows if r["label"] == label]
+        bucket = groups[label]
         if len(bucket) < 2:
             raise ValueError(f"label {label!r} needs at least two examples")
         order = rng.permutation(len(bucket))
@@ -289,7 +292,8 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
         raise ValueError("training text has no usable tokens")
     x, _ = vectorize(train, vocab)
     xv, cv = vectorize(validation, vocab)
-    y = np.eye(len(labels))[[labels.index(r["label"]) for r in train]]
+    label_ids = {label: i for i, label in enumerate(labels)}
+    y = np.eye(len(labels))[[label_ids[r["label"]] for r in train]]
     w1 = rng.normal(0, 1 / math.sqrt(len(vocab)), (len(vocab), hidden))
     b1 = np.zeros(hidden)
     w2 = rng.normal(0, 1 / math.sqrt(hidden), (hidden, len(labels)))

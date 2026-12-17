@@ -12,6 +12,19 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    def test_stratified_split_remains_reproducible_with_interleaved_labels(self):
+        import numpy as np
+        from triage import split
+
+        rows = [{"label": label, "text": f"example {label} {i}"}
+                for i in range(6) for label in ("c", "a", "b")]
+        train, holdout, labels = split(rows, 1 / 3, np.random.default_rng(17))
+        self.assertEqual((train, holdout, labels), split(rows, 1 / 3, np.random.default_rng(17)))
+        self.assertEqual(labels, ["a", "b", "c"])
+        for label in labels:
+            self.assertEqual(sum(r["label"] == label for r in train), 4)
+            self.assertEqual(sum(r["label"] == label for r in holdout), 2)
+
     def test_checkpoint_threshold_must_be_json_number_not_bool_or_text(self):
         from triage import load_model
 
