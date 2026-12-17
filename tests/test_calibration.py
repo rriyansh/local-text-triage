@@ -11,6 +11,16 @@ from triage import calibrated, check_calibration, expected_calibration_error, fi
 
 
 class CalibrationTests(unittest.TestCase):
+    def test_isotonic_fit_rejects_unaligned_or_invalid_training_inputs(self):
+        scores = [.2, .8] * 10
+        outcomes = [0, 1] * 10
+        self.assertEqual(fit_calibration(scores, outcomes)["values"], [0, 1])
+        for bad_scores, bad_outcomes in ((scores, outcomes[:-1]), (scores, [0, 2] * 10),
+                                         ([.2, 1.1] * 10, outcomes),
+                                         ([.2, float("nan")] * 10, outcomes)):
+            with self.subTest(scores=bad_scores, outcomes=bad_outcomes), self.assertRaises(ValueError):
+                fit_calibration(bad_scores, bad_outcomes)
+
     def test_calibration_error_validates_inputs_and_accepts_plain_lists(self):
         self.assertAlmostEqual(expected_calibration_error([.1, .9], [0, 1]), .1)
         for scores, correct in (([.5], [0, 1]), ([1.1], [1]), ([float("nan")], [1]), ([.2], [2])):

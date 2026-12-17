@@ -164,8 +164,19 @@ def validate_groups(groups):
             seen.add(key)
 
 
+def calibration_inputs(scores, correct):
+    scores, correct = np.asarray(scores, dtype=float), np.asarray(correct)
+    if scores.ndim != 1 or scores.shape != correct.shape:
+        raise ValueError("calibration needs aligned one-dimensional scores and outcomes")
+    if (not np.isfinite(scores).all() or np.any((scores < 0) | (scores > 1))
+            or not np.isin(correct, [0, 1]).all()):
+        raise ValueError("calibration scores must be probabilities and outcomes must be binary")
+    return scores, correct.astype(bool)
+
+
 def fit_calibration(scores, correct):
     """Weighted pool-adjacent-violators on top-label correctness."""
+    scores, correct = calibration_inputs(scores, correct)
     if not 20 <= len(scores) <= 10_000 or len(set(correct)) != 2 or len(set(scores)) < 2:
         raise ValueError("calibration needs 20–10000 token-bearing rows, both correct and incorrect predictions, and varied scores")
     groups = {}
@@ -207,12 +218,7 @@ def calibrated(score, state):
 
 def expected_calibration_error(scores, correct):
     """Ten equal-width bins; probability 1 goes in the last bin."""
-    scores, correct = np.asarray(scores, dtype=float), np.asarray(correct)
-    if scores.ndim != 1 or scores.shape != correct.shape:
-        raise ValueError("calibration error needs aligned one-dimensional scores and outcomes")
-    if (not np.isfinite(scores).all() or np.any((scores < 0) | (scores > 1))
-            or not np.isin(correct, [0, 1]).all()):
-        raise ValueError("calibration scores must be probabilities and outcomes must be binary")
+    scores, correct = calibration_inputs(scores, correct)
     if not len(scores):
         return None
     error = 0.0
