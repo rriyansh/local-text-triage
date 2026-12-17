@@ -39,6 +39,12 @@ class CalibrationTests(unittest.TestCase):
         self.assertAlmostEqual(result["accuracy"], 1 / 3)
         self.assertAlmostEqual(result["routing_coverage"], 2 / 3)
         self.assertAlmostEqual(result["routed_accuracy"], .5)
+        self.assertEqual(result["by_label"], {
+            "a": {"support": 2, "routed": 1, "review": 1, "routing_coverage": .5, "routed_accuracy": 1},
+            "b": {"support": 1, "routed": 1, "review": 0, "routing_coverage": 1, "routed_accuracy": 0},
+            "absent": {"support": 0, "routed": 0, "review": 0, "routing_coverage": None,
+                       "routed_accuracy": None},
+        })
 
     def test_tied_scores_and_monotonic_mapping(self):
         scores = np.array([.2, .2, .8, .8] * 5)
@@ -93,6 +99,10 @@ class CalibrationTests(unittest.TestCase):
             for mode in ("raw", "calibrated"):
                 self.assertLessEqual(report[mode]["routing_coverage"], 2 / 3)
                 self.assertTrue(0 <= report[mode]["ece"] <= 1)
+                by_label = report[mode]["by_label"]
+                self.assertEqual(by_label["account"]["support"], 2)
+                self.assertGreaterEqual(by_label["account"]["review"], 1)
+                self.assertEqual(sum(row["support"] for row in by_label.values()), 3)
             predicted = cli("predict", evaluation, "--model", str(model))
             self.assertEqual(predicted.returncode, 0, predicted.stderr)
             rows = [json.loads(line) for line in predicted.stdout.splitlines()]

@@ -268,6 +268,8 @@ def metrics(validation, probs, results, labels):
     guesses = [labels[i] for i in probs.argmax(axis=1)]
     routed = [(row["label"], expected) for row, expected in zip(results, truth)
               if row["status"] == "routed"]
+    routed_counts = Counter(expected for _, expected in routed)
+    routed_correct = Counter(expected for guess, expected in routed if guess == expected)
     true_counts = Counter(truth)
     guess_counts = Counter(guesses)
     good_counts = Counter(expected for guess, expected in zip(guesses, truth) if guess == expected)
@@ -277,9 +279,18 @@ def metrics(validation, probs, results, labels):
         predicted, actual = guess_counts[label], true_counts[label]
         if predicted + actual:
             f1s.append(2 * tp / (predicted + actual))
+    by_label = {}
+    for label in labels:
+        support, accepted = true_counts[label], routed_counts[label]
+        by_label[label] = {
+            "support": support, "routed": accepted, "review": support - accepted,
+            "routing_coverage": accepted / support if support else None,
+            "routed_accuracy": routed_correct[label] / accepted if accepted else None,
+        }
     return {"validation_rows": len(truth), "accuracy": sum(good_counts.values()) / len(truth),
             "macro_f1": float(np.mean(f1s)), "routing_coverage": len(routed) / len(truth),
-            "routed_accuracy": (sum(a == b for a, b in routed) / len(routed)) if routed else None}
+            "routed_accuracy": sum(routed_correct.values()) / len(routed) if routed else None,
+            "by_label": by_label}
 
 
 def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, evaluation=None,

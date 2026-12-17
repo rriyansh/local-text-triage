@@ -67,6 +67,11 @@ Both ECEs use exactly the same known-token rows (`ece_eligible_rows`; ECE is
 `null` if none). Routing coverage is routed rows / all evaluation rows; routed
 accuracy is measured only on routed rows. The separate `accuracy` field measures
 top-label accuracy before review and therefore does not change with calibration.
+Each report also includes `by_label`, grouped by the **true** ticket label:
+held-out support, routed and review counts, routing coverage, and routed accuracy.
+Coverage is `null` for labels absent from evaluation; routed accuracy is `null`
+when no tickets of that label were routed. This makes it easier to spot a
+small class that is rarely routed even when overall coverage looks healthy.
 Use a separate tuning set if you select thresholds after seeing a report, and
 check coverage and routed accuracy again on fresh tickets. Calibration can
 overfit small samples or degrade as the ticket mix changes.
