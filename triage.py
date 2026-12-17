@@ -139,13 +139,19 @@ def split(rows, fraction, rng):
 
 
 def softmax(values):
-    exp = np.exp(values - values.max(axis=1, keepdims=True))
+    # A finite score difference outside the float range has zero weight.
+    with np.errstate(over="ignore"):
+        exp = np.exp(values - values.max(axis=1, keepdims=True))
     return exp / exp.sum(axis=1, keepdims=True)
 
 
 def probability(x, weights):
     w1, b1, w2, b2 = weights
-    return softmax(np.tanh(x @ w1 + b1) @ w2 + b2)
+    with np.errstate(over="ignore", invalid="ignore"):
+        logits = np.tanh(x @ w1 + b1) @ w2 + b2
+    if not np.isfinite(logits).all():
+        raise ValueError("model produced non-finite scores; retrain or replace the checkpoint")
+    return softmax(logits)
 
 
 def validate_groups(groups):

@@ -12,6 +12,15 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    def test_prediction_rejects_overflowed_scores_from_finite_weights(self):
+        import numpy as np
+        from triage import probability
+
+        weights = (np.array([[1000.]]), np.zeros(1), np.array([[1e308, 1e308]]),
+                   np.array([1e308, 1e308]))
+        with self.assertRaisesRegex(ValueError, "non-finite scores"):
+            probability(np.array([[1.]]), weights)
+
     def test_split_rejects_unicode_equivalent_texts_before_training(self):
         import numpy as np
         from triage import split
