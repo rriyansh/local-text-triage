@@ -28,6 +28,10 @@ and full-width characters then share a vocabulary. This is normalization, not
 transliteration. New version-3 checkpoints carry the setting into prediction;
 existing versions 1 and 2 keep their original tokenization.
 
+Use `python triage.py inspect --model model.json` as an offline checkpoint
+preflight. It validates the file and prints version, model sizes, threshold,
+tokenization, and calibration without exposing vocabulary, labels, or weights.
+
 ## Review before acting
 
 - `routed` records include the suggested label and confidence. Inspect routing coverage alongside macro-F1: a higher threshold can route fewer tickets, even when the automatic predictions look better.

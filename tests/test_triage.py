@@ -319,6 +319,26 @@ class TriageTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertIn(f"row 1: {field} contains invalid Unicode", run.stderr)
 
+    def test_inspect_validates_and_reports_metadata_without_contents(self):
+        model, _ = self.train()
+        original = model.read_bytes()
+        checkpoint = json.loads(original)
+        run = self.cli("inspect", "--model", model)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report, {
+            "checkpoint_version": 1, "labels": len(checkpoint["labels"]),
+            "vocabulary_size": len(checkpoint["vocabulary"]),
+            "hidden_units": len(checkpoint["weights"][1]), "threshold": checkpoint["threshold"],
+            "calibration": None, "tokenization": "legacy",
+        })
+        self.assertEqual(model.read_bytes(), original)
+        checkpoint["weights"] = []
+        model.write_text(json.dumps(checkpoint), encoding="utf8")
+        run = self.cli("inspect", "--model", model)
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertEqual(run.stdout, "")
+
     def test_prediction_summary_explains_deferrals_without_ticket_text(self):
         model, _ = self.train()
         inbox = self.path / "telemetry.jsonl"

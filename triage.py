@@ -516,6 +516,8 @@ def main(argv=None):
                        help="use NFKC tokenization for new checkpoints (legacy default is unchanged)")
     train.add_argument("--calibration-data", type=Path, help="separate labeled set for optional top-label calibration")
     train.add_argument("--evaluation-data", type=Path, help="untouched labeled holdout (with or without calibration)")
+    inspect = commands.add_parser("inspect", help="validate a checkpoint and print safe metadata")
+    inspect.add_argument("--model", type=Path, required=True)
     predict = commands.add_parser("predict", help="classify a batch and write cases for human review")
     predict.add_argument("data", type=Path)
     predict.add_argument("--model", type=Path, required=True)
@@ -565,6 +567,17 @@ def main(argv=None):
                 raise ValueError("checkpoint exceeds 32 MiB; reduce hidden width")
             write_text(args.model, checkpoint)
             print(json.dumps(result, sort_keys=True))
+        elif args.command == "inspect":
+            labels, vocab, weights, threshold, calibration, normalize = load_model(
+                args.model, with_calibration=True, with_tokenization=True)
+            metadata = {
+                "checkpoint_version": 3 if normalize else 2 if calibration is not None else 1,
+                "labels": len(labels), "vocabulary_size": len(vocab),
+                "hidden_units": int(weights[0].shape[1]), "threshold": threshold,
+                "calibration": calibration["method"] if calibration is not None else None,
+                "tokenization": "nfkc" if normalize else "legacy",
+            }
+            print(json.dumps(metadata, sort_keys=True))
         else:
             if args.output and args.review and args.output.resolve() == args.review.resolve():
                 raise ValueError("output and review paths must differ")
