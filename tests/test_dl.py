@@ -91,6 +91,13 @@ class AttentionTests(unittest.TestCase):
 
 
 class TextTests(unittest.TestCase):
+    def test_tokenizer_encode_refuses_non_string_iterables(self):
+        tokenizer = CharTokenizer().train("ab")
+        for value in (["a", "b"], b"ab", 1):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "expects a string"):
+                tokenizer.encode(value)
+        self.assertEqual(tokenizer.encode(""), [])
+
     def test_character_predictor_requires_a_string_prompt(self):
         model = CharPredictor().fit("banana")
         for prompt in (["b"], 1, b"b"):

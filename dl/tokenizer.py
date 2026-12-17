@@ -23,6 +23,8 @@ class CharTokenizer:
     def encode(self, text):
         if not self._chars:
             raise RuntimeError("train the tokenizer first")
+        if not isinstance(text, str):
+            raise ValueError("encode expects a string")
         try:
             return [self._ids[char] for char in text]
         except KeyError as error:
