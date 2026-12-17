@@ -12,6 +12,15 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    def test_split_rejects_unicode_equivalent_texts_before_training(self):
+        import numpy as np
+        from triage import split
+
+        rows = [{"label": "a", "text": text} for text in ("café", "cafe\u0301")]
+        rows += [{"label": "b", "text": text} for text in ("payment", "refund")]
+        with self.assertRaisesRegex(ValueError, "duplicate normalized training text"):
+            split(rows, .25, np.random.default_rng(0))
+
     def test_checkpoint_requires_four_weight_arrays(self):
         from triage import load_model
 

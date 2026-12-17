@@ -94,6 +94,12 @@ def tokens(text):
     return TOKEN.findall(text.casefold())
 
 
+def duplicate_key(text):
+    # Keep leakage checks Unicode-aware without changing the vocabulary
+    # interpretation of checkpoints trained by previous versions.
+    return tuple(tokens(unicodedata.normalize("NFKC", text)))
+
+
 def vectorize(rows, vocabulary):
     index = {token: i for i, token in enumerate(vocabulary)}
     if len(rows) * len(vocabulary) > 10_000_000:
@@ -117,7 +123,7 @@ def split(rows, fraction, rng):
         raise ValueError("training requires 2 to 1000 labels")
     seen = set()
     for row in rows:
-        key = tuple(tokens(row["text"]))
+        key = duplicate_key(row["text"])
         if key in seen:
             raise ValueError("duplicate normalized training text; remove duplicates before splitting")
         seen.add(key)
@@ -146,7 +152,7 @@ def validate_groups(groups):
     seen = set()
     for name, rows in groups:
         for row in rows:
-            key = tuple(tokens(unicodedata.normalize("NFKC", row["text"])))
+            key = duplicate_key(row["text"])
             if key in seen:
                 raise ValueError(f"duplicate or overlapping normalized text in {name} set")
             seen.add(key)
