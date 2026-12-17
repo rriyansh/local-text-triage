@@ -1,10 +1,12 @@
 """Train and run an offline issue-routing model using only NumPy and the stdlib."""
 import argparse
 from collections import Counter
+from contextlib import ExitStack
 from bisect import bisect_left
 import csv
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -439,6 +441,29 @@ def write_text(path, data):
         handle.write(data)
 
 
+def write_prediction_files(destinations):
+    """Reserve all requested outputs before writing and clean up a failed batch."""
+    reserved = []
+    try:
+        with ExitStack() as stack:
+            outputs = []
+            for path, data in destinations:
+                handle = stack.enter_context(path.open("x", encoding="utf-8", newline="\n"))
+                reserved.append((path, os.fstat(handle.fileno())))
+                outputs.append((handle, data))
+            for handle, data in outputs:
+                handle.write(data)
+    except OSError:
+        for path, created in reserved:
+            try:
+                if os.path.samestat(path.lstat(), created):
+                    path.unlink()
+            except OSError:
+                # Keep the original error; cleanup may also be denied.
+                pass
+        raise
+
+
 def stream_json(rows):
     return "".join(json.dumps(row, ensure_ascii=False, allow_nan=False, sort_keys=True) + "\n" for row in rows)
 
@@ -505,13 +530,18 @@ def main(argv=None):
             result = decisions(rows, coverage, probability(x, weights), labels,
                                default if args.threshold is None else ratio(args.threshold),
                                min_token_coverage=ratio(args.min_token_coverage), calibration=state)
+            routing = stream_json(result)
+            outputs = []
             if args.output:
-                write_text(args.output, stream_json(result))
-            else:
-                sys.stdout.write(stream_json(result))
+                outputs.append((args.output, routing))
             if args.review:
-                write_text(args.review, stream_json({**decision, "text": row["text"]}
-                           for row, decision in zip(rows, result) if decision["status"] == "review"))
+                pending = stream_json({**decision, "text": row["text"]}
+                                      for row, decision in zip(rows, result)
+                                      if decision["status"] == "review")
+                outputs.append((args.review, pending))
+            write_prediction_files(outputs)
+            if not args.output:
+                sys.stdout.write(routing)
             print(json.dumps({"total": len(result), "review": sum(r["status"] == "review" for r in result)}),
                   file=sys.stderr)
     except (OSError, ValueError, TypeError, KeyError, OverflowError, csv.Error) as error:

@@ -319,6 +319,18 @@ class TriageTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertIn(f"row 1: {field} contains invalid Unicode", run.stderr)
 
+    def test_predict_does_not_publish_routes_when_review_destination_fails(self):
+        model, _ = self.train()
+        review = self.path / "missing-directory" / "review.jsonl"
+        routing = self.path / "routes.jsonl"
+        for options in ((), ("--output", routing)):
+            run = self.cli("predict", DATA / "inbox.jsonl", "--model", model,
+                           "--review", review, *options)
+            self.assertEqual(run.returncode, 2, run.stderr)
+            self.assertEqual(run.stdout, "")
+            self.assertFalse(routing.exists())
+            self.assertFalse(review.exists())
+
     def test_external_evaluation_without_calibration_uses_only_training_vocabulary(self):
         training = self.path / "training.csv"
         evaluation = self.path / "held-out.csv"
