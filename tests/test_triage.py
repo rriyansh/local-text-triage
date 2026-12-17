@@ -12,6 +12,14 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    def test_serialized_artifacts_use_lf_and_utf8(self):
+        from triage import stream_json, write_text
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "unicode.jsonl"
+            write_text(path, stream_json([{"text": "café"}, {"text": "日本語"}]))
+            self.assertEqual(path.read_bytes(), '{"text": "café"}\n{"text": "日本語"}\n'.encode("utf-8"))
+
     def test_stratified_split_remains_reproducible_with_interleaved_labels(self):
         import numpy as np
         from triage import split

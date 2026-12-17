@@ -379,7 +379,7 @@ def ratio(value):
 
 
 def write_text(path, data):
-    with path.open("x", encoding="utf-8") as handle:
+    with path.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(data)
 
 
