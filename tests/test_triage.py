@@ -319,6 +319,40 @@ class TriageTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertIn(f"row 1: {field} contains invalid Unicode", run.stderr)
 
+    def test_provenance_hashes_exact_snapshot_bytes_and_is_opt_in(self):
+        import hashlib
+
+        data = self.path / "utf8.csv"
+        holdout = self.path / "holdout.csv"
+        raw = "text,label\r\ncafé question,billing\r\nreset login,access\r\n".encode("utf-8-sig")
+        later = b"text,label\ninvoice help,billing\nlogin issue,access\n"
+        data.write_bytes(raw)
+        holdout.write_bytes(later)
+        args = ("train", data, "--evaluation-data", holdout)
+        for enabled in (False, True):
+            argv = ("--report-input-hashes",) if enabled else ()
+            out = self.cli(*args, "--model", self.path / f"hash-{enabled}.json", *argv)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            report = json.loads(out.stdout)
+            if enabled:
+                self.assertEqual(report["input_sha256"], {
+                    "training": hashlib.sha256(raw).hexdigest(),
+                    "evaluation": hashlib.sha256(later).hexdigest(),
+                })
+            else:
+                self.assertNotIn("input_sha256", report)
+
+    def test_bounded_reader_checks_bytes_not_path_metadata(self):
+        from unittest.mock import Mock
+        from io import BytesIO
+        from triage import read_bounded
+
+        path = Mock()
+        path.open.return_value = BytesIO(b"12345")
+        with self.assertRaisesRegex(ValueError, "dataset exceeds"):
+            read_bounded(path, 4, "dataset")
+        path.stat.assert_not_called()
+
     def test_inspect_validates_and_reports_metadata_without_contents(self):
         model, _ = self.train()
         original = model.read_bytes()

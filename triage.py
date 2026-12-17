@@ -4,6 +4,8 @@ from collections import Counter
 from contextlib import ExitStack
 from bisect import bisect_left
 import csv
+import hashlib
+import io
 import json
 import math
 import os
@@ -32,13 +34,23 @@ def unique_json_object(pairs):
     return result
 
 
+def read_bounded(path, limit, name):
+    with path.open("rb") as handle:
+        snapshot = handle.read(limit + 1)
+    if len(snapshot) > limit:
+        raise ValueError(f"{name} exceeds {limit // (1024 * 1024)} MiB")
+    return snapshot
+
+
 def read_rows(path, *, labeled=False):
-    if path.stat().st_size > 16 * 1024 * 1024:
-        raise ValueError("dataset exceeds 16 MiB")
+    return read_rows_snapshot(path, labeled=labeled)[0]
+
+
+def read_rows_snapshot(path, *, labeled=False):
     suffix = path.suffix.lower()
-    # Some editors and spreadsheet exports add a UTF-8 BOM to text files.
-    # utf-8-sig strips it once at the start and otherwise behaves like utf-8.
-    with path.open(encoding="utf-8-sig", newline="") as handle:
+    snapshot = read_bounded(path, 16 * 1024 * 1024, "dataset")
+    # Hash the same bytes the parser reads, including BOM and line endings.
+    with io.StringIO(snapshot.decode("utf-8-sig"), newline="") as handle:
         if suffix == ".csv":
             reader = csv.reader(handle, strict=True)
             fields = next(reader, [])
@@ -97,7 +109,7 @@ def read_rows(path, *, labeled=False):
             rows.append({"id": row_id, "text": row["text"], "label": label.strip() if labeled else None})
     if not rows:
         raise ValueError("dataset is empty")
-    return rows
+    return rows, hashlib.sha256(snapshot).hexdigest()
 
 
 def tokens(text, *, normalize_unicode=False):
@@ -375,10 +387,9 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
 
 
 def load_model(path, *, with_calibration=False, with_tokenization=False):
-    if path.stat().st_size > 32 * 1024 * 1024:
-        raise ValueError("checkpoint exceeds 32 MiB")
+    snapshot = read_bounded(path, 32 * 1024 * 1024, "checkpoint")
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
+        raw = json.loads(snapshot.decode("utf-8"), object_pairs_hook=unique_json_object)
     except DuplicateJSONKey as exc:
         raise ValueError(f"invalid checkpoint: {exc}") from exc
     if (not isinstance(raw, dict) or type(raw.get("version")) is not int or
@@ -512,6 +523,8 @@ def main(argv=None):
                        help="apply a minimum known-token fraction when evaluating routing (not saved)")
     train.add_argument("--min-label-coverage", type=float, metavar="FRACTION",
                        help="require routing coverage for every true holdout label; exit 1 and do not save on a miss")
+    train.add_argument("--report-input-hashes", action="store_true",
+                       help="include SHA-256 of the exact training/evaluation input files in the report")
     train.add_argument("--normalize-unicode", action="store_true",
                        help="use NFKC tokenization for new checkpoints (legacy default is unchanged)")
     train.add_argument("--calibration-data", type=Path, help="separate labeled set for optional top-label calibration")
@@ -541,15 +554,21 @@ def main(argv=None):
                 raise ValueError("hidden must be 1–128, epochs 1–2000, and seed nonnegative")
             if args.calibration_data and not args.evaluation_data:
                 raise ValueError("--calibration-data requires --evaluation-data")
-            model, result = fit(read_rows(args.data, labeled=True), seed=args.seed,
+            datasets = {"training": args.data}
+            if args.calibration_data:
+                datasets["calibration"] = args.calibration_data
+            if args.evaluation_data:
+                datasets["evaluation"] = args.evaluation_data
+            snapshots = {name: read_rows_snapshot(path, labeled=True) for name, path in datasets.items()}
+            model, result = fit(snapshots["training"][0], seed=args.seed,
                                 fraction=fraction, epochs=args.epochs,
                                 hidden=args.hidden, threshold=ratio(args.threshold),
                                 min_token_coverage=ratio(args.min_token_coverage),
                                 normalize_unicode=args.normalize_unicode,
-                                calibration=(read_rows(args.calibration_data, labeled=True)
-                                             if args.calibration_data else None),
-                                evaluation=(read_rows(args.evaluation_data, labeled=True)
-                                            if args.evaluation_data else None))
+                                calibration=snapshots.get("calibration", (None,))[0],
+                                evaluation=snapshots.get("evaluation", (None,))[0])
+            if args.report_input_hashes:
+                result["input_sha256"] = {name: digest for name, (_, digest) in snapshots.items()}
             if minimum_coverage is not None:
                 measured = result["calibrated"] if args.calibration_data else result
                 by_label = {label: row["routing_coverage"] for label, row in measured["by_label"].items()}
