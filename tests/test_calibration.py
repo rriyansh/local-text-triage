@@ -11,6 +11,12 @@ from triage import calibrated, check_calibration, expected_calibration_error, fi
 
 
 class CalibrationTests(unittest.TestCase):
+    def test_calibration_error_validates_inputs_and_accepts_plain_lists(self):
+        self.assertAlmostEqual(expected_calibration_error([.1, .9], [0, 1]), .1)
+        for scores, correct in (([.5], [0, 1]), ([1.1], [1]), ([float("nan")], [1]), ([.2], [2])):
+            with self.subTest(scores=scores, correct=correct), self.assertRaises(ValueError):
+                expected_calibration_error(scores, correct)
+
     def test_metrics_include_missed_class_but_ignore_absent_classes(self):
         from triage import metrics
 

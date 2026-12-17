@@ -207,14 +207,20 @@ def calibrated(score, state):
 
 def expected_calibration_error(scores, correct):
     """Ten equal-width bins; probability 1 goes in the last bin."""
+    scores, correct = np.asarray(scores, dtype=float), np.asarray(correct)
+    if scores.ndim != 1 or scores.shape != correct.shape:
+        raise ValueError("calibration error needs aligned one-dimensional scores and outcomes")
+    if (not np.isfinite(scores).all() or np.any((scores < 0) | (scores > 1))
+            or not np.isin(correct, [0, 1]).all()):
+        raise ValueError("calibration scores must be probabilities and outcomes must be binary")
     if not len(scores):
         return None
     error = 0.0
-    bins = np.minimum((np.asarray(scores) * 10).astype(int), 9)
+    bins = np.minimum((scores * 10).astype(int), 9)
     for i in range(10):
         mask = bins == i
         if mask.any():
-            error += mask.sum() * abs(np.mean(np.asarray(scores)[mask]) - np.mean(correct[mask]))
+            error += mask.sum() * abs(np.mean(scores[mask]) - np.mean(correct[mask]))
     return float(error / len(scores))
 
 
