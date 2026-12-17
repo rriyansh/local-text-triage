@@ -34,9 +34,9 @@ def read_rows(path, *, labeled=False):
     if path.stat().st_size > 16 * 1024 * 1024:
         raise ValueError("dataset exceeds 16 MiB")
     suffix = path.suffix.lower()
-    # Spreadsheet CSV exports can prefix the first header with a UTF-8 BOM.
-    encoding = "utf-8-sig" if suffix == ".csv" else "utf-8"
-    with path.open(encoding=encoding, newline="") as handle:
+    # Some editors and spreadsheet exports add a UTF-8 BOM to text files.
+    # utf-8-sig strips it once at the start and otherwise behaves like utf-8.
+    with path.open(encoding="utf-8-sig", newline="") as handle:
         if suffix == ".csv":
             reader = csv.reader(handle, strict=True)
             fields = next(reader, [])

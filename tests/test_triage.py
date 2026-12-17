@@ -12,6 +12,17 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    def test_jsonl_accepts_only_a_leading_file_level_bom(self):
+        from triage import read_rows
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "input.jsonl"
+            path.write_text('\ufeff{"text": "café"}\n{"text": "access"}\n', encoding="utf-8")
+            self.assertEqual([row["text"] for row in read_rows(path)], ["café", "access"])
+            path.write_text('{"text": "first"}\n\ufeff{"text": "second"}\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "row 2: invalid JSON"):
+                read_rows(path)
+
     def test_training_metrics_can_match_prediction_token_coverage_policy(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
