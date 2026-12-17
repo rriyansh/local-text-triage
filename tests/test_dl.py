@@ -126,3 +126,17 @@ class TextTests(unittest.TestCase):
         self.assertEqual(model.generate("a", seed=9), model.generate("a", seed=9))
         with self.assertRaises(ValueError):
             list(model.stream("a", temperature=0))
+
+
+    def test_bigram_keeps_wide_unicode_corpora_sparse(self):
+        from unittest.mock import patch
+
+        corpus = "".join(chr(0x3400 + i) for i in range(4096))
+        with patch("dl.generate.np.full", side_effect=AssertionError("no dense matrix")):
+            model = CharPredictor().fit(corpus)
+        self.assertEqual(sum(len(row) for row in model._transitions.values()), len(corpus) - 1)
+        with np.errstate(all="raise"):
+            self.assertEqual(model.generate(corpus[0], steps=3, temperature=.001), corpus[:4])
+        # The final character has no observed successors but still samples
+        # from the smoothed vocabulary rather than dead-ending.
+        self.assertIn(next(model.stream(corpus[-1], steps=1, seed=13)), corpus)
