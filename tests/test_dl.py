@@ -91,6 +91,12 @@ class AttentionTests(unittest.TestCase):
 
 
 class TextTests(unittest.TestCase):
+    def test_character_predictor_requires_a_string_prompt(self):
+        model = CharPredictor().fit("banana")
+        for prompt in (["b"], 1, b"b"):
+            with self.subTest(prompt=prompt), self.assertRaisesRegex(ValueError, "prompt"):
+                model.generate(prompt)
+
     def test_tokenizer_rejects_booleans_as_ids_or_lengths(self):
         tokenizer = CharTokenizer().train("ab")
         with self.assertRaisesRegex(ValueError, "invalid token ID"):

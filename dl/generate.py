@@ -24,7 +24,7 @@ class CharPredictor:
         """Generate one character at a time, excluding the supplied prompt."""
         if not hasattr(self, "_logits"):
             raise RuntimeError("fit the predictor first")
-        if not prompt or type(steps) is not int or steps < 0:
+        if not isinstance(prompt, str) or not prompt or type(steps) is not int or steps < 0:
             raise ValueError("provide a nonempty prompt and nonnegative integer steps")
         if not math.isfinite(temperature) or temperature <= 0:
             raise ValueError("temperature must be positive and finite")
