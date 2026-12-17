@@ -63,6 +63,14 @@ weights. The CLI rejects normalized overlap, unknown holdout labels, and using
 python triage.py train training.csv --evaluation-data later-tickets.csv --model model.json
 ~~~
 
+To check an existing checkpoint against fresh labeled tickets without
+retraining, run `python triage.py evaluate later-tickets.csv --model model.json`.
+The report reflects the checkpoint's calibration and tokenization, and shows
+coverage, per-label accuracy, and calibration error on known-token rows. This
+command cannot establish whether your evaluation file overlaps earlier training
+data. Use a genuinely independent set and pass any production threshold or
+minimum token coverage you want to test.
+
 ## Optional confidence calibration
 
 Provide three **separate labeled** JSONL or CSV files. In this mode, every row in

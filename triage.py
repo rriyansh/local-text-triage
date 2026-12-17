@@ -531,6 +531,11 @@ def main(argv=None):
     train.add_argument("--evaluation-data", type=Path, help="untouched labeled holdout (with or without calibration)")
     inspect = commands.add_parser("inspect", help="validate a checkpoint and print safe metadata")
     inspect.add_argument("--model", type=Path, required=True)
+    evaluate = commands.add_parser("evaluate", help="score an existing checkpoint on labeled tickets")
+    evaluate.add_argument("data", type=Path)
+    evaluate.add_argument("--model", type=Path, required=True)
+    evaluate.add_argument("--threshold", type=float)
+    evaluate.add_argument("--min-token-coverage", type=float, default=0.0)
     predict = commands.add_parser("predict", help="classify a batch and write cases for human review")
     predict.add_argument("data", type=Path)
     predict.add_argument("--model", type=Path, required=True)
@@ -597,6 +602,29 @@ def main(argv=None):
                 "tokenization": "nfkc" if normalize else "legacy",
             }
             print(json.dumps(metadata, sort_keys=True))
+        elif args.command == "evaluate":
+            labels, vocab, weights, default, state, normalize = load_model(
+                args.model, with_calibration=True, with_tokenization=True)
+            rows = read_rows(args.data, labeled=True)
+            known_labels = set(labels)
+            if any(row["label"] not in known_labels for row in rows):
+                raise ValueError("evaluation labels must occur in the checkpoint")
+            x, coverage = vectorize(rows, vocab, normalize_unicode=normalize)
+            probs = probability(x, weights)
+            threshold = default if args.threshold is None else ratio(args.threshold)
+            token_minimum = ratio(args.min_token_coverage)
+            routed = decisions(rows, coverage, probs, labels, threshold,
+                               min_token_coverage=token_minimum, calibration=state)
+            scored = coverage > 0
+            scores = probs[scored].max(axis=1)
+            if state is not None:
+                scores = [calibrated(score, state) for score in scores]
+            choices = np.asarray(labels)[probs.argmax(axis=1)]
+            correct = (choices == [row["label"] for row in rows])[scored]
+            report = {**metrics(rows, probs, routed, labels), "threshold": threshold,
+                      "min_token_coverage": token_minimum, "ece": expected_calibration_error(scores, correct),
+                      "ece_eligible_rows": int(scored.sum()), "confidence": "calibrated" if state else "raw"}
+            print(json.dumps(report, sort_keys=True))
         else:
             if args.output and args.review and args.output.resolve() == args.review.resolve():
                 raise ValueError("output and review paths must differ")

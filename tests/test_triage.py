@@ -319,6 +319,26 @@ class TriageTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertIn(f"row 1: {field} contains invalid Unicode", run.stderr)
 
+    def test_evaluate_reuses_the_existing_checkpoint_and_handles_missing_evidence(self):
+        model, _ = self.train()
+        prior = model.read_bytes()
+        checkpoint = json.loads(prior)
+        first = checkpoint["labels"][0]
+        inbox = self.path / "score.csv"
+        inbox.write_text(f"text,label\nnovelunseeninput,{first}\n", encoding="utf8")
+        result = self.cli("evaluate", inbox, "--model", model, "--threshold", "0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["routing_coverage"], 0)
+        self.assertIsNone(report["ece"])
+        self.assertEqual(report["ece_eligible_rows"], 0)
+        self.assertEqual(model.read_bytes(), prior)
+        inbox.write_text("text,label\nnovelunseeninput,unknown-new-class\n", encoding="utf8")
+        rejected = self.cli("evaluate", inbox, "--model", model)
+        self.assertEqual(rejected.returncode, 2, rejected.stderr)
+        self.assertIn("evaluation labels must occur in the checkpoint", rejected.stderr)
+        self.assertEqual(rejected.stdout, "")
+
     def test_provenance_hashes_exact_snapshot_bytes_and_is_opt_in(self):
         import hashlib
 
