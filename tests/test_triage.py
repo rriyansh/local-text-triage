@@ -12,6 +12,20 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    def test_checkpoint_threshold_must_be_json_number_not_bool_or_text(self):
+        from triage import load_model
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "model.json"
+            model = {"version": 1, "labels": ["a", "b"], "vocabulary": ["x"],
+                     "weights": [[[0]], [0], [[0, 0]], [0, 0]]}
+            for threshold in (True, "0.5", None):
+                with self.subTest(threshold=threshold), self.assertRaisesRegex(ValueError, "confidence threshold"):
+                    path.write_text(json.dumps({**model, "threshold": threshold}))
+                    load_model(path)
+            path.write_text(json.dumps({**model, "threshold": 0}))
+            self.assertEqual(load_model(path)[-1], 0)
+
     def test_prediction_rejects_overflowed_scores_from_finite_weights(self):
         import numpy as np
         from triage import probability

@@ -345,7 +345,10 @@ def load_model(path, *, with_calibration=False):
     if raw["version"] == 1 and "calibration" in raw:
         raise ValueError("version 1 checkpoint cannot contain calibration")
     state = check_calibration(raw.get("calibration")) if raw["version"] == 2 else None
-    result = labels, vocab, weights, ratio(raw["threshold"])
+    threshold = raw.get("threshold")
+    if type(threshold) not in (int, float):
+        raise ValueError("invalid checkpoint confidence threshold")
+    result = labels, vocab, weights, ratio(threshold)
     return (*result, state) if with_calibration else result
 
 
