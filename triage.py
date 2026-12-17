@@ -319,8 +319,11 @@ def load_model(path, *, with_calibration=False):
         if (not isinstance(values, list) or not minimum <= len(values) <= cap or
                 any(not isinstance(v, str) or not v for v in values) or len(set(values)) != len(values)):
             raise ValueError("invalid checkpoint labels or vocabulary")
-    weights = tuple(np.asarray(x, dtype=float) for x in raw["weights"])
-    if len(weights) != 4 or weights[0].ndim != 2:
+    raw_weights = raw.get("weights")
+    if not isinstance(raw_weights, list) or len(raw_weights) != 4:
+        raise ValueError("invalid checkpoint weight shapes")
+    weights = tuple(np.asarray(x, dtype=float) for x in raw_weights)
+    if weights[0].ndim != 2:
         raise ValueError("invalid checkpoint weight shapes")
     h = weights[0].shape[1]
     if not 1 <= h <= MAX_HIDDEN or [m.shape for m in weights] != [(len(vocab), h), (h,), (h, len(labels)), (len(labels),)]:

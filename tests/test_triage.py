@@ -12,6 +12,18 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    def test_checkpoint_requires_four_weight_arrays(self):
+        from triage import load_model
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "bad-model.json"
+            for weights in (None, {}, [], [[], [], [], [], []]):
+                with self.subTest(weights=weights):
+                    path.write_text(json.dumps({"version": 1, "labels": ["a", "b"],
+                                               "vocabulary": ["x"], "weights": weights}))
+                    with self.assertRaisesRegex(ValueError, "checkpoint weight shapes"):
+                        load_model(path)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
