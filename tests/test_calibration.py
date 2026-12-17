@@ -11,6 +11,19 @@ from triage import calibrated, check_calibration, expected_calibration_error, fi
 
 
 class CalibrationTests(unittest.TestCase):
+    def test_metrics_include_missed_class_but_ignore_absent_classes(self):
+        from triage import metrics
+
+        rows = [{"label": label} for label in ["a", "a", "b"]]
+        probs = np.array([[.8, .1, .1], [.1, .8, .1], [.8, .1, .1]])
+        routes = [{"label": "a", "status": "routed"}, {"label": None, "status": "review"},
+                  {"label": "a", "status": "routed"}]
+        result = metrics(rows, probs, routes, ["a", "b", "absent"])
+        self.assertAlmostEqual(result["macro_f1"], .25)
+        self.assertAlmostEqual(result["accuracy"], 1 / 3)
+        self.assertAlmostEqual(result["routing_coverage"], 2 / 3)
+        self.assertAlmostEqual(result["routed_accuracy"], .5)
+
     def test_tied_scores_and_monotonic_mapping(self):
         scores = np.array([.2, .2, .8, .8] * 5)
         hits = np.array([True, False, True, True] * 5)

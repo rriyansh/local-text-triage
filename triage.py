@@ -245,13 +245,16 @@ def metrics(validation, probs, results, labels):
     guesses = [labels[i] for i in probs.argmax(axis=1)]
     routed = [(row["label"], expected) for row, expected in zip(results, truth)
               if row["status"] == "routed"]
+    true_counts = Counter(truth)
+    guess_counts = Counter(guesses)
+    good_counts = Counter(expected for guess, expected in zip(guesses, truth) if guess == expected)
     f1s = []
     for label in labels:
-        tp = sum(a == b == label for a, b in zip(guesses, truth))
-        predicted, actual = guesses.count(label), truth.count(label)
+        tp = good_counts[label]
+        predicted, actual = guess_counts[label], true_counts[label]
         if predicted + actual:
             f1s.append(2 * tp / (predicted + actual))
-    return {"validation_rows": len(truth), "accuracy": sum(a == b for a, b in zip(guesses, truth)) / len(truth),
+    return {"validation_rows": len(truth), "accuracy": sum(good_counts.values()) / len(truth),
             "macro_f1": float(np.mean(f1s)), "routing_coverage": len(routed) / len(truth),
             "routed_accuracy": (sum(a == b for a, b in routed) / len(routed)) if routed else None}
 
