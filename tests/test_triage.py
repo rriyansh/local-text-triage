@@ -230,6 +230,29 @@ class TriageTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertFalse(review.exists())
 
+    def test_checkpoint_rejects_coerced_weights_and_invalid_labels(self):
+        model = self.path / "bad-model.json"
+        out = self.path / "bad-output.jsonl"
+        review = self.path / "bad-review.jsonl"
+        for field, value, error in (
+            ("weights", [[["0"]], [0], [[0, 0]], [0, 0]], "must be JSON numbers"),
+            ("weights", [[[0]], [False], [[0, 0]], [0, 0]], "must be JSON numbers"),
+            ("weights", [[[0]], [0], [[0, ["1"]]], [0, 0]], "must be JSON numbers"),
+            ("labels", ["a", chr(0xD800)], "must be valid Unicode"),
+            ("vocabulary", [chr(0xD800)], "must be valid Unicode"),
+        ):
+            with self.subTest(field=field, value=value):
+                checkpoint = {"version": 1, "labels": ["a", "b"], "vocabulary": ["hello"],
+                              "weights": [[[0]], [0], [[0, 0]], [0, 0]], "threshold": .5}
+                checkpoint[field] = value
+                model.write_text(json.dumps(checkpoint), encoding="utf-8")
+                run = self.cli("predict", DATA / "inbox.jsonl", "--model", model,
+                               "--output", out, "--review", review)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn(error, run.stderr)
+                self.assertFalse(out.exists())
+                self.assertFalse(review.exists())
+
     def test_rejects_checkpoint_with_wrong_dimensions(self):
         model = self.path / "invalid.json"
         model.write_text('{"version":1,"labels":["a","b"],"vocabulary":["a"],"weights":[[[]],[],[],[]],"threshold":0.5}')

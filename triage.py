@@ -356,20 +356,45 @@ def load_model(path, *, with_calibration=False):
     if (not isinstance(raw, dict) or type(raw.get("version")) is not int or
             raw["version"] not in (1, 2)):
         raise ValueError("unsupported checkpoint version")
-    labels, vocab = raw["labels"], raw["vocabulary"]
+    labels, vocab = raw.get("labels"), raw.get("vocabulary")
     for values, minimum, cap in ((labels, 2, 1000), (vocab, 1, MAX_VOCAB)):
         if (not isinstance(values, list) or not minimum <= len(values) <= cap or
                 any(not isinstance(v, str) or not v for v in values) or len(set(values)) != len(values)):
             raise ValueError("invalid checkpoint labels or vocabulary")
+        try:
+            for entry in values:
+                entry.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("checkpoint labels and vocabulary must be valid Unicode") from exc
     raw_weights = raw.get("weights")
     if not isinstance(raw_weights, list) or len(raw_weights) != 4:
         raise ValueError("invalid checkpoint weight shapes")
+    # Check nesting before NumPy conversion; conversion would silently accept
+    # booleans and numeric strings as if they were genuine model parameters.
+    def shape_of(matrix):
+        if not isinstance(matrix, list) or not matrix or not isinstance(matrix[0], list):
+            raise ValueError("invalid checkpoint weight shapes")
+        return len(matrix), len(matrix[0])
+
+    _, h = shape_of(raw_weights[0])
+    if not 1 <= h <= MAX_HIDDEN:
+        raise ValueError("invalid checkpoint weight shapes")
+
+    def numeric_vector(vector, size):
+        if not isinstance(vector, list) or len(vector) != size:
+            raise ValueError("invalid checkpoint weight shapes")
+        if any(type(value) not in (int, float) for value in vector):
+            raise ValueError("checkpoint weights must be JSON numbers")
+
+    for matrix, rows, columns in ((raw_weights[0], len(vocab), h),
+                                  (raw_weights[2], h, len(labels))):
+        if shape_of(matrix) != (rows, columns):
+            raise ValueError("invalid checkpoint weight shapes")
+        for row in matrix:
+            numeric_vector(row, columns)
+    numeric_vector(raw_weights[1], h)
+    numeric_vector(raw_weights[3], len(labels))
     weights = tuple(np.asarray(x, dtype=float) for x in raw_weights)
-    if weights[0].ndim != 2:
-        raise ValueError("invalid checkpoint weight shapes")
-    h = weights[0].shape[1]
-    if not 1 <= h <= MAX_HIDDEN or [m.shape for m in weights] != [(len(vocab), h), (h,), (h, len(labels)), (len(labels),)]:
-        raise ValueError("invalid checkpoint weight shapes")
     if any(not np.isfinite(w).all() for w in weights):
         raise ValueError("checkpoint weights must be finite")
     if raw["version"] == 1 and "calibration" in raw:
