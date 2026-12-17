@@ -275,6 +275,27 @@ class TriageTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertFalse((self.path / "new-model.json").exists())
 
+    def test_rejects_unpaired_surrogates_before_creating_outputs(self):
+        model, _ = self.train()
+        source = self.path / "invalid-unicode.jsonl"
+        output = self.path / "routed.jsonl"
+        review = self.path / "review.jsonl"
+        for field in ("id", "text", "label"):
+            with self.subTest(field=field):
+                row = {"text": "normal text", "label": "billing", field: chr(0xD800)}
+                source.write_text(json.dumps(row) + "\n", encoding="utf-8")
+                if field == "label":
+                    checkpoint = self.path / "new-model.json"
+                    run = self.cli("train", source, "--model", checkpoint)
+                    self.assertFalse(checkpoint.exists())
+                else:
+                    run = self.cli("predict", source, "--model", model, "--output", output,
+                                   "--review", review)
+                    self.assertFalse(output.exists())
+                    self.assertFalse(review.exists())
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn(f"row 1: {field} contains invalid Unicode", run.stderr)
+
     def test_spreadsheet_csv_with_bom_works_for_train_and_predict(self):
         data = self.path / "spreadsheet.csv"
         data.write_text("text,label\nbill invoice,billing\nbill due,billing\n"

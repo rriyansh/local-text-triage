@@ -83,6 +83,14 @@ def read_rows(path, *, labeled=False):
                 raise ValueError(f"row {n}: id must be a unique nonempty string")
             if labeled and (not isinstance(label, str) or not label.strip()):
                 raise ValueError(f"row {n}: label must be nonempty")
+            # JSON escapes can represent unpaired surrogates even in UTF-8 input.
+            # Reject them before training or creating any output files.
+            for field in ("id", "text", "label") if labeled else ("id", "text"):
+                value = row_id if field == "id" else row[field]
+                try:
+                    value.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise ValueError(f"row {n}: {field} contains invalid Unicode") from exc
             ids.add(row_id)
             rows.append({"id": row_id, "text": row["text"], "label": label.strip() if labeled else None})
     if not rows:
