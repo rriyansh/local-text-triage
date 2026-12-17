@@ -100,24 +100,26 @@ def read_rows(path, *, labeled=False):
     return rows
 
 
-def tokens(text):
+def tokens(text, *, normalize_unicode=False):
+    if normalize_unicode:
+        text = unicodedata.normalize("NFKC", text)
     return TOKEN.findall(text.casefold())
 
 
 def duplicate_key(text):
     # Keep leakage checks Unicode-aware without changing the vocabulary
     # interpretation of checkpoints trained by previous versions.
-    return tuple(tokens(unicodedata.normalize("NFKC", text)))
+    return tuple(tokens(text, normalize_unicode=True))
 
 
-def vectorize(rows, vocabulary):
+def vectorize(rows, vocabulary, *, normalize_unicode=False):
     index = {token: i for i, token in enumerate(vocabulary)}
     if len(rows) * len(vocabulary) > 10_000_000:
         raise ValueError("dense token matrix is too large; split prediction into smaller batches")
     matrix = np.zeros((len(rows), len(vocabulary)))
     coverage = np.zeros(len(rows))
     for i, row in enumerate(rows):
-        counts = Counter(tokens(row["text"]))
+        counts = Counter(tokens(row["text"], normalize_unicode=normalize_unicode))
         known = sum(count for word, count in counts.items() if word in index)
         coverage[i] = known / max(sum(counts.values()), 1)
         for word, count in counts.items():
@@ -296,7 +298,7 @@ def metrics(validation, probs, results, labels):
 
 
 def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, evaluation=None,
-        min_token_coverage=0.0):
+        min_token_coverage=0.0, normalize_unicode=False):
     rng = np.random.default_rng(seed)
     if evaluation is None:
         if calibration is not None:
@@ -315,12 +317,13 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
         for name, group in groups[1:]:
             if any(row["label"] not in labels for row in group):
                 raise ValueError(f"{name} labels must occur in training")
-    counts = Counter(t for r in train for t in tokens(r["text"]))
+    settings = {"normalize_unicode": normalize_unicode}
+    counts = Counter(t for r in train for t in tokens(r["text"], **settings))
     vocab = sorted(counts, key=lambda t: (-counts[t], t))[:MAX_VOCAB]
     if not vocab:
         raise ValueError("training text has no usable tokens")
-    x, _ = vectorize(train, vocab)
-    xv, cv = vectorize(validation, vocab)
+    x, _ = vectorize(train, vocab, **settings)
+    xv, cv = vectorize(validation, vocab, **settings)
     label_ids = {label: i for i, label in enumerate(labels)}
     y = np.eye(len(labels))[[label_ids[r["label"]] for r in train]]
     w1 = rng.normal(0, 1 / math.sqrt(len(vocab)), (len(vocab), hidden))
@@ -344,17 +347,20 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
     result = metrics(validation, pv, decisions(validation, cv, pv, labels, threshold, **policy), labels)
     model = {"version": 1, "labels": labels, "vocabulary": vocab, "threshold": threshold,
              "weights": [p.tolist() for p in weights]}
+    if normalize_unicode:
+        model.update(version=3, tokenization="nfkc")
     if calibration is None:
         if evaluation is not None:
             result["validation_source"] = "external"
         return model, {"train_rows": len(train), **(policy if min_token_coverage else {}), **result}
-    xc, cc = vectorize(calibration, vocab)
+    xc, cc = vectorize(calibration, vocab, **settings)
     pc = probability(xc[cc > 0], weights)
     yc = np.array([r["label"] for r, c in zip(calibration, cc) if c > 0])
     fit_scores = pc.max(axis=1)
     fit_correct = np.asarray(labels)[pc.argmax(axis=1)] == yc
     state = model["calibration"] = fit_calibration(fit_scores, fit_correct)
-    model["version"] = 2
+    if not normalize_unicode:
+        model["version"] = 2
     calibrated_result = metrics(validation, pv, decisions(validation, cv, pv, labels, threshold,
                                                           calibration=state, **policy), labels)
     scores = pv[cv > 0].max(axis=1)
@@ -368,7 +374,7 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
                                   "ece": expected_calibration_error([calibrated(x, state) for x in scores], correct)}}
 
 
-def load_model(path, *, with_calibration=False):
+def load_model(path, *, with_calibration=False, with_tokenization=False):
     if path.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("checkpoint exceeds 32 MiB")
     try:
@@ -376,8 +382,12 @@ def load_model(path, *, with_calibration=False):
     except DuplicateJSONKey as exc:
         raise ValueError(f"invalid checkpoint: {exc}") from exc
     if (not isinstance(raw, dict) or type(raw.get("version")) is not int or
-            raw["version"] not in (1, 2)):
+            raw["version"] not in (1, 2, 3)):
         raise ValueError("unsupported checkpoint version")
+    version = raw["version"]
+    if (version == 3 and raw.get("tokenization") != "nfkc") or (
+            version != 3 and "tokenization" in raw):
+        raise ValueError("invalid checkpoint tokenization")
     labels, vocab = raw.get("labels"), raw.get("vocabulary")
     for values, minimum, cap in ((labels, 2, 1000), (vocab, 1, MAX_VOCAB)):
         if (not isinstance(values, list) or not minimum <= len(values) <= cap or
@@ -419,14 +429,17 @@ def load_model(path, *, with_calibration=False):
     weights = tuple(np.asarray(x, dtype=float) for x in raw_weights)
     if any(not np.isfinite(w).all() for w in weights):
         raise ValueError("checkpoint weights must be finite")
-    if raw["version"] == 1 and "calibration" in raw:
+    if version == 1 and "calibration" in raw:
         raise ValueError("version 1 checkpoint cannot contain calibration")
-    state = check_calibration(raw.get("calibration")) if raw["version"] == 2 else None
+    state = (check_calibration(raw.get("calibration"))
+             if version == 2 or (version == 3 and "calibration" in raw) else None)
     threshold = raw.get("threshold")
     if type(threshold) not in (int, float):
         raise ValueError("invalid checkpoint confidence threshold")
     result = labels, vocab, weights, ratio(threshold)
-    return (*result, state) if with_calibration else result
+    if with_calibration:
+        result = (*result, state)
+    return (*result, version == 3) if with_tokenization else result
 
 
 def ratio(value):
@@ -482,6 +495,8 @@ def main(argv=None):
     train.add_argument("--threshold", type=float, default=.70)
     train.add_argument("--min-token-coverage", type=float, default=0.0,
                        help="apply a minimum known-token fraction when evaluating routing (not saved)")
+    train.add_argument("--normalize-unicode", action="store_true",
+                       help="use NFKC tokenization for new checkpoints (legacy default is unchanged)")
     train.add_argument("--calibration-data", type=Path, help="separate labeled set for optional top-label calibration")
     train.add_argument("--evaluation-data", type=Path, help="untouched labeled holdout (with or without calibration)")
     predict = commands.add_parser("predict", help="classify a batch and write cases for human review")
@@ -509,6 +524,7 @@ def main(argv=None):
                                 fraction=fraction, epochs=args.epochs,
                                 hidden=args.hidden, threshold=ratio(args.threshold),
                                 min_token_coverage=ratio(args.min_token_coverage),
+                                normalize_unicode=args.normalize_unicode,
                                 calibration=(read_rows(args.calibration_data, labeled=True)
                                              if args.calibration_data else None),
                                 evaluation=(read_rows(args.evaluation_data, labeled=True)
@@ -525,8 +541,9 @@ def main(argv=None):
                 if destination and destination.exists():
                     raise FileExistsError(f"refusing to overwrite {destination}")
             rows = read_rows(args.data)
-            labels, vocab, weights, default, state = load_model(args.model, with_calibration=True)
-            x, coverage = vectorize(rows, vocab)
+            labels, vocab, weights, default, state, normalize_unicode = load_model(
+                args.model, with_calibration=True, with_tokenization=True)
+            x, coverage = vectorize(rows, vocab, normalize_unicode=normalize_unicode)
             result = decisions(rows, coverage, probability(x, weights), labels,
                                default if args.threshold is None else ratio(args.threshold),
                                min_token_coverage=ratio(args.min_token_coverage), calibration=state)

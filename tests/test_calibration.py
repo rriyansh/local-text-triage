@@ -61,6 +61,26 @@ class CalibrationTests(unittest.TestCase):
                 check_calibration({"method": "isotonic_top_label", "upper_edges": edges,
                                    "values": [0.5] * len(edges)})
 
+    def test_nfkc_checkpoint_can_also_apply_calibration(self):
+        from triage import main
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / "model.json"
+            inbox = root / "inbox.jsonl"
+            output = root / "results.jsonl"
+            inbox.write_text(json.dumps({"text": "ｃａｆé"}) + "\n", encoding="utf8")
+            model.write_text(json.dumps({
+                "version": 3, "tokenization": "nfkc", "labels": ["a", "b"],
+                "vocabulary": ["café"], "threshold": .5,
+                "weights": [[[0]], [0], [[0, 0]], [0, 0]],
+                "calibration": {"method": "isotonic_top_label",
+                                "upper_edges": [1.0], "values": [.75]},
+            }), encoding="utf8")
+            status = main(["predict", str(inbox), "--model", str(model), "--output", str(output)])
+            outcome = json.loads(output.read_text())
+            self.assertEqual((status, outcome["confidence"], outcome["token_coverage"]), (0, .75, 1))
+
     def test_train_evaluate_and_predict_through_cli(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

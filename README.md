@@ -22,6 +22,12 @@ it is safe to repeat. Remove that directory when you no longer need its files.
 
 Training takes newline-delimited JSON records with `text` and `label`; prediction takes nonempty `text` and an optional unique string `id` (omitted JSONL IDs or blank CSV ID cells default to the source line number; explicit JSONL IDs must be nonempty strings). Both commands also accept UTF-8 CSV with matching column names, including spreadsheet exports with a UTF-8 byte-order mark. Duplicate JSON object keys and duplicate CSV headers are rejected rather than silently replacing earlier fields. Training writes a JSON checkpoint and prints held-out metrics. Prediction rejects duplicate checkpoint keys rather than silently using the last value. The examples are synthetic, so use your own representative labeled set before choosing a threshold.
 
+For text that arrives in different Unicode forms, train with
+`--normalize-unicode`. For example, composed and decomposed accented letters
+and full-width characters then share a vocabulary. This is normalization, not
+transliteration. New version-3 checkpoints carry the setting into prediction;
+existing versions 1 and 2 keep their original tokenization.
+
 ## Review before acting
 
 - `routed` records include the suggested label and confidence. Inspect routing coverage alongside macro-F1: a higher threshold can route fewer tickets, even when the automatic predictions look better.
@@ -69,8 +75,9 @@ Isotonic regression estimates **whether the model's top suggestion is correct**;
 it does not change which class wins or calibrate the whole class distribution.
 A calibrated checkpoint applies the mapping automatically during prediction.
 No-known-token inputs still go to review with no confidence. Existing checkpoints
-continue to use raw scores. Newly calibrated checkpoints use format version 2,
-which older clients reject rather than silently using raw scores.
+continue to use raw scores. Calibrated checkpoints use format version 2 by default,
+or version 3 with Unicode normalization. Older clients reject unsupported
+formats rather than silently ignoring them.
 
 The training command prints raw and calibrated reports on the same untouched
 evaluation rows at the same threshold. ECE uses 10 equal-width bins in `[0, 1]`

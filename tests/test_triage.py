@@ -319,6 +319,25 @@ class TriageTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertIn(f"row 1: {field} contains invalid Unicode", run.stderr)
 
+    def test_unicode_tokenization_is_opt_in_and_persisted(self):
+        training = self.path / "training.csv"
+        holdout = self.path / "holdout.csv"
+        inbox = self.path / "inbox.csv"
+        training.write_text("text,label\ncafé question,billing\nlogin failed,access\n", encoding="utf8")
+        holdout.write_text("text,label\ncafé general,billing\nlogin help,access\n", encoding="utf8")
+        inbox.write_text("text\ncafe\u0301\nｃａｆé\n", encoding="utf8")
+        for flag in ((), ("--normalize-unicode",)):
+            with self.subTest(normalized=bool(flag)):
+                model = self.path / ("normalized.json" if flag else "legacy.json")
+                trained = self.cli("train", training, "--evaluation-data", holdout,
+                                   "--model", model, *flag)
+                self.assertEqual(trained.returncode, 0, trained.stderr)
+                self.assertEqual(json.loads(model.read_text())["version"], 3 if flag else 1)
+                predicted = self.cli("predict", inbox, "--model", model, "--threshold", "0")
+                self.assertEqual(predicted.returncode, 0, predicted.stderr)
+                outcomes = [json.loads(line) for line in predicted.stdout.splitlines()]
+                self.assertEqual([o["token_coverage"] for o in outcomes], [1 if flag else 0] * 2)
+
     def test_predict_does_not_publish_routes_when_review_destination_fails(self):
         model, _ = self.train()
         review = self.path / "missing-directory" / "review.jsonl"
