@@ -319,6 +319,20 @@ class TriageTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertIn(f"row 1: {field} contains invalid Unicode", run.stderr)
 
+    def test_prediction_summary_explains_deferrals_without_ticket_text(self):
+        model, _ = self.train()
+        inbox = self.path / "telemetry.jsonl"
+        inbox.write_text('{"id":"private-ticket-000","text":"privateSyntheticUnseen"}\n', encoding="utf8")
+        result = self.cli("predict", inbox, "--model", model, "--threshold", "0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("private-ticket", result.stderr)
+        self.assertNotIn("privateSyntheticUnseen", result.stderr)
+        self.assertEqual(json.loads(result.stderr), {
+            "total": 1, "review": 1, "routing_coverage": 0,
+            "review_by_reason": {"no_known_tokens": 1},
+            "routed_by_label": {}, "mean_token_coverage": 0,
+        })
+
     def test_label_coverage_gate_refuses_to_save_for_unseen_or_absent_labels(self):
         training = self.path / "training.csv"
         holdout = self.path / "holdout.csv"

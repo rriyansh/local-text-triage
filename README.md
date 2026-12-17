@@ -35,6 +35,11 @@ existing versions 1 and 2 keep their original tokenization.
 - To catch messages where just a few words match the training vocabulary, add `--min-token-coverage .50` to `predict`. Rows with some known tokens but less than 50% coverage are sent to review as `below_token_coverage_threshold`, even if confidence is high. Reviewers still see the suggestion. A row exactly at 50% meets this gate and still has to meet the confidence threshold. The option defaults to `0` (off). Pass the same flag to `train` to measure held-out routing coverage under that policy before deploying it. The option does not change model fitting or persist in the checkpoint; pass it again to `predict`.
 - The review file includes the original message text. Keep it local or in approved storage, especially if you're routing real support tickets.
 
+While routing, the CLI prints one aggregate JSON record to standard error with
+routing coverage, mean token coverage, review reasons, and routed counts per
+label. It does not include ticket IDs or text, so it can help you spot sudden
+changes in known words or routing volume without retaining the tickets.
+
 The CLI routes local files only. It does not connect to a ticketing system, write back to a repository, or guarantee calibrated probabilities.
 
 ## Evaluate on a separate holdout

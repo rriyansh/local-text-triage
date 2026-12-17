@@ -477,6 +477,21 @@ def write_prediction_files(destinations):
         raise
 
 
+def routing_summary(results):
+    """Aggregate unlabeled traffic without copying any ticket text or IDs."""
+    review = sum(row["status"] == "review" for row in results)
+    reasons = Counter(row["review_reason"] for row in results if row["status"] == "review")
+    routed = Counter(row["label"] for row in results if row["status"] == "routed")
+    return {
+        "total": len(results),
+        "review": review,
+        "routing_coverage": (len(results) - review) / len(results),
+        "review_by_reason": dict(reasons),
+        "routed_by_label": dict(routed),
+        "mean_token_coverage": round(math.fsum(row["token_coverage"] for row in results) / len(results), 6),
+    }
+
+
 def stream_json(rows):
     return "".join(json.dumps(row, ensure_ascii=False, allow_nan=False, sort_keys=True) + "\n" for row in rows)
 
@@ -575,8 +590,7 @@ def main(argv=None):
             write_prediction_files(outputs)
             if not args.output:
                 sys.stdout.write(routing)
-            print(json.dumps({"total": len(result), "review": sum(r["status"] == "review" for r in result)}),
-                  file=sys.stderr)
+            print(json.dumps(routing_summary(result), sort_keys=True), file=sys.stderr)
     except (OSError, ValueError, TypeError, KeyError, OverflowError, csv.Error) as error:
         parser.exit(2, f"triage: {error}\n")
     return 0
