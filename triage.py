@@ -476,7 +476,12 @@ def write_prediction_files(destinations):
         with ExitStack() as stack:
             outputs = []
             for path, data in destinations:
-                handle = stack.enter_context(path.open("x", encoding="utf-8", newline="\n"))
+                # The review queue can contain original ticket text. Set the
+                # mode at creation, not with a later chmod.
+                handle = stack.enter_context(open(
+                    path, "x", encoding="utf-8", newline="\n",
+                    opener=lambda name, flags: os.open(name, flags, 0o600),
+                ))
                 reserved.append((path, os.fstat(handle.fileno())))
                 outputs.append((handle, data))
             for handle, data in outputs:

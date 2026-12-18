@@ -1,5 +1,7 @@
 """Integration tests for the public CLI and safety checks for incoming data."""
 import json
+import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +14,25 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "requires POSIX file permission bits")
+    def test_predict_creates_owner_only_routing_and_review_outputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            model, routing, review = [root / f"{name}.jsonl" for name in ("model", "routing", "review")]
+            command = [sys.executable, str(ROOT / "triage.py")]
+            subprocess.run(command + ["train", str(DATA / "labeled.jsonl"), "--epochs", "2",
+                                      "--model", str(model)], capture_output=True, check=True)
+            old_umask = os.umask(0)
+            try:
+                subprocess.run(command + ["predict", str(DATA / "inbox.jsonl"), "--model", str(model),
+                                          "--output", str(routing), "--review", str(review)],
+                               capture_output=True, check=True)
+            finally:
+                os.umask(old_umask)
+            for path in (routing, review):
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                self.assertTrue(path.read_text(encoding="utf-8").strip())
+
     def test_jsonl_accepts_only_a_leading_file_level_bom(self):
         from triage import read_rows
 

@@ -97,6 +97,9 @@ python triage.py predict examples/inbox.jsonl --model calibrated.json \
   --min-token-coverage .50 --output routed.jsonl --review review.jsonl
 ~~~
 
+On POSIX systems the routing and review files are created with owner-only
+permissions. The review file includes original ticket text; keep it private.
+
 Keep tickets from the same incident, template, or source group together and use
 representative later tickets for final evaluation. Case, compatibility Unicode,
 whitespace and punctuation variants that tokenize identically are rejected across
