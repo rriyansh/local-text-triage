@@ -14,6 +14,19 @@ DATA = ROOT / "examples"
 
 
 class TriageTests(unittest.TestCase):
+    def test_malformed_multiline_csv_reports_where_the_record_starts(self):
+        from triage import read_rows
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "inbox.csv"
+            path.write_text('text,label\n"valid\nmessage",billing\n"unfinished\nmessage',
+                            encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "row 4: malformed CSV record"):
+                read_rows(path, labeled=True)
+            path.write_text('"unfinished header\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "row 1: malformed CSV header"):
+                read_rows(path, labeled=True)
+
     @unittest.skipUnless(os.name == "posix", "requires POSIX file permission bits")
     def test_predict_creates_owner_only_routing_and_review_outputs(self):
         with tempfile.TemporaryDirectory() as temp:

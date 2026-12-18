@@ -53,7 +53,10 @@ def read_rows_snapshot(path, *, labeled=False):
     with io.StringIO(snapshot.decode("utf-8-sig"), newline="") as handle:
         if suffix == ".csv":
             reader = csv.reader(handle, strict=True)
-            fields = next(reader, [])
+            try:
+                fields = next(reader, [])
+            except csv.Error as exc:
+                raise ValueError(f"row 1: malformed CSV header ({exc})") from exc
             if not fields or any(not name.strip() for name in fields) or len(set(fields)) != len(fields):
                 raise ValueError("CSV headers must be nonempty and unique")
             required = {"text", "label"} if labeled else {"text"}
@@ -61,11 +64,19 @@ def read_rows_snapshot(path, *, labeled=False):
                 raise ValueError("CSV missing required columns: " + ", ".join(sorted(missing)))
 
             def parse_records():
-                for record in reader:
+                while True:
+                    start_line = reader.line_num + 1
+                    try:
+                        record = next(reader)
+                    except StopIteration:
+                        return
+                    except csv.Error as exc:
+                        raise ValueError(f"row {start_line}: malformed CSV record ({exc})") from exc
                     if not record:
                         continue
                     if len(record) != len(fields):
-                        raise ValueError(f"row {reader.line_num}: expected {len(fields)} CSV fields, got {len(record)}")
+                        raise ValueError(f"row {start_line}: expected {len(fields)} CSV fields, got {len(record)}")
+                    # Preserve historical default IDs for valid multiline records.
                     yield reader.line_num, dict(zip(fields, record))
 
             raw = parse_records()
