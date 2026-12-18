@@ -66,10 +66,22 @@ python triage.py train training.csv --evaluation-data later-tickets.csv --model 
 To check an existing checkpoint against fresh labeled tickets without
 retraining, run `python triage.py evaluate later-tickets.csv --model model.json`.
 The report reflects the checkpoint's calibration and tokenization, and shows
-coverage, per-label accuracy, and calibration error on known-token rows. This
+coverage, per-label accuracy, and calibration error on known-token rows. Pass
+`--report-input-hashes` to identify the exact checkpoint and evaluation file
+without including paths or ticket text. This
 command cannot establish whether your evaluation file overlaps earlier training
 data. Use a genuinely independent set and pass any production threshold or
-minimum token coverage you want to test.
+minimum token coverage you want to test. For example, to record evidence
+under a more conservative routing policy:
+
+~~~sh
+python triage.py evaluate later-tickets.csv --model model.json \
+  --threshold 0.85 --min-token-coverage 0.5 --report-input-hashes > eval.json
+~~~
+
+Compare routing coverage alongside routed accuracy. An apparently better
+accuracy can simply mean that more tickets were deferred to human review.
+The thresholds above are examples, not recommendations for production.
 
 ## Optional confidence calibration
 

@@ -386,7 +386,7 @@ def fit(rows, *, seed, fraction, epochs, hidden, threshold, calibration=None, ev
                                   "ece": expected_calibration_error([calibrated(x, state) for x in scores], correct)}}
 
 
-def load_model(path, *, with_calibration=False, with_tokenization=False):
+def load_model(path, *, with_calibration=False, with_tokenization=False, with_hash=False):
     snapshot = read_bounded(path, 32 * 1024 * 1024, "checkpoint")
     try:
         raw = json.loads(snapshot.decode("utf-8"), object_pairs_hook=unique_json_object)
@@ -450,7 +450,11 @@ def load_model(path, *, with_calibration=False, with_tokenization=False):
     result = labels, vocab, weights, ratio(threshold)
     if with_calibration:
         result = (*result, state)
-    return (*result, version == 3) if with_tokenization else result
+    if with_tokenization:
+        result = (*result, version == 3)
+    if with_hash:
+        result = (*result, hashlib.sha256(snapshot).hexdigest())
+    return result
 
 
 def ratio(value):
@@ -536,6 +540,8 @@ def main(argv=None):
     evaluate.add_argument("--model", type=Path, required=True)
     evaluate.add_argument("--threshold", type=float)
     evaluate.add_argument("--min-token-coverage", type=float, default=0.0)
+    evaluate.add_argument("--report-input-hashes", action="store_true",
+                          help="include SHA-256 of the exact checkpoint and evaluation input bytes")
     predict = commands.add_parser("predict", help="classify a batch and write cases for human review")
     predict.add_argument("data", type=Path)
     predict.add_argument("--model", type=Path, required=True)
@@ -603,9 +609,9 @@ def main(argv=None):
             }
             print(json.dumps(metadata, sort_keys=True))
         elif args.command == "evaluate":
-            labels, vocab, weights, default, state, normalize = load_model(
-                args.model, with_calibration=True, with_tokenization=True)
-            rows = read_rows(args.data, labeled=True)
+            labels, vocab, weights, default, state, normalize, checkpoint_hash = load_model(
+                args.model, with_calibration=True, with_tokenization=True, with_hash=True)
+            rows, data_hash = read_rows_snapshot(args.data, labeled=True)
             known_labels = set(labels)
             if any(row["label"] not in known_labels for row in rows):
                 raise ValueError("evaluation labels must occur in the checkpoint")
@@ -624,6 +630,8 @@ def main(argv=None):
             report = {**metrics(rows, probs, routed, labels), "threshold": threshold,
                       "min_token_coverage": token_minimum, "ece": expected_calibration_error(scores, correct),
                       "ece_eligible_rows": int(scored.sum()), "confidence": "calibrated" if state else "raw"}
+            if args.report_input_hashes:
+                report["input_sha256"] = {"checkpoint": checkpoint_hash, "evaluation": data_hash}
             print(json.dumps(report, sort_keys=True))
         else:
             if args.output and args.review and args.output.resolve() == args.review.resolve():
