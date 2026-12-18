@@ -332,12 +332,28 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(report["routing_coverage"], 0)
         self.assertIsNone(report["ece"])
         self.assertEqual(report["ece_eligible_rows"], 0)
+        self.assertNotIn("input_sha256", report)
         self.assertEqual(model.read_bytes(), prior)
         inbox.write_text("text,label\nnovelunseeninput,unknown-new-class\n", encoding="utf8")
         rejected = self.cli("evaluate", inbox, "--model", model)
         self.assertEqual(rejected.returncode, 2, rejected.stderr)
         self.assertIn("evaluation labels must occur in the checkpoint", rejected.stderr)
         self.assertEqual(rejected.stdout, "")
+
+    def test_evaluate_can_hash_checkpoint_and_evaluation_snapshots(self):
+        from hashlib import sha256
+
+        model, _ = self.train()
+        label = json.loads(model.read_bytes())["labels"][0]
+        source = self.path / "holdout.csv"
+        raw = f"text,label\r\nnew ticket details,{label}\r\n".encode("utf-8-sig")
+        source.write_bytes(raw)
+        evaluated = self.cli("evaluate", source, "--model", model, "--report-input-hashes")
+        self.assertEqual(evaluated.returncode, 0, evaluated.stderr)
+        self.assertEqual(json.loads(evaluated.stdout)["input_sha256"], {
+            "checkpoint": sha256(model.read_bytes()).hexdigest(),
+            "evaluation": sha256(raw).hexdigest(),
+        })
 
     def test_provenance_hashes_exact_snapshot_bytes_and_is_opt_in(self):
         import hashlib
